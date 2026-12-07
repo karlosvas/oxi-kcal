@@ -19,7 +19,8 @@ export global Theme {
     out property <color> ink: #EDE9E6;
     out property <color> muted: #8C8784;
     // Rojo (antes #E8695B, demasiado anaranjado). 6,2:1 sobre negro, 4,8:1 sobre chip.
-    out property <color> accent: #E85D64;
+    // Cada app puede poner el suyo al arrancar (oxide::forge usa un azul).
+    in-out property <color> accent: #E85D64;
     out property <color> on-accent: #000000;
     out property <color> scrim: #000000b3;
 

@@ -1,0 +1,347 @@
+// oxide::forge — ventana principal: cabecera, Hoy / Progreso, navegación flotante y hojas.
+
+import { Theme, Patina, Motion, FloatingNav, Toast, IconButton, IconSliders, ThemeOption } from "@oxide-theme";
+import {
+    Gym, TileInfo, SetRow, ExerciseCard, SetDraft, ExerciseRow, StatInfo, SessionRow, ChartPoint, RoutineRow,
+} from "bridge.slint";
+import { HoyPage } from "hoy.slint";
+import { ProgresoPage } from "progreso.slint";
+import { PickerSheet, SetSheet, SettingsSheet, RoutineSheet } from "sheets.slint";
+
+export { Theme, Patina, Motion, Gym }
+export { TileInfo, SetRow, ExerciseCard, SetDraft, ExerciseRow, StatInfo, SessionRow, ChartPoint, ThemeOption, RoutineRow }
+
+export component AppWindow inherits Window {
+    title: "oxide::forge";
+    background: Theme.bg;
+    default-font-family: Theme.font-sans;
+    preferred-width: 412px;
+    preferred-height: 915px;
+
+    // ── General ──
+    in property <string> date-label;
+    in-out property <int> tab: 0;
+
+    // ── Aviso ──
+    in property <bool> toast-shown;
+    in property <string> toast-text;
+    in property <string> toast-action;
+    callback toast-action-clicked();
+
+    // ── Estado de capas ──
+    property <bool> picker-open;
+    property <bool> set-open;
+    property <bool> settings-open;
+    property <bool> routine-open;
+
+    property <length> inset-top: max(self.safe-area-insets.top, 0px);
+    property <length> inset-bottom: max(self.safe-area-insets.bottom, 0px);
+    // En horizontal el agujero de la cámara y la barra del sistema pueden quedar a los lados.
+    property <length> inset-left: max(self.safe-area-insets.left, 0px);
+    property <length> inset-right: max(self.safe-area-insets.right, 0px);
+    // Pantalla en horizontal: páginas a dos columnas y la barra como carril a la derecha.
+    property <bool> wide: self.width > self.height;
+    property <length> keyboard-height: self.virtual-keyboard-size.height > 0px
+        ? max(0px, self.height - self.virtual-keyboard-position.y)
+        : 0px;
+    property <length> nav-bottom: max(Theme.nav-bottom, root.inset-bottom + 8px);
+    property <length> header-height: 44px;
+    property <length> content-top: root.inset-top + 12px + root.header-height;
+    // Hueco inferior para que el último elemento no quede bajo la barra flotante.
+    property <length> bottom-space: root.wide ? root.inset-bottom + 20px : root.nav-bottom + Theme.nav-height + 24px;
+    // Zona de las páginas (en horizontal, sin el carril).
+    property <length> content-left: root.wide ? root.inset-left : 0px;
+    property <length> content-width: root.wide ? nav.x - Theme.nav-side - root.content-left : root.width;
+    // Ancho del aviso en horizontal.
+    property <length> panel-width: min(root.width - 2 * Theme.nav-side, 520px);
+
+    // `mode`: 0 añadir a hoy · 1 elegir el ejercicio de Progreso.
+    public function open-picker(mode: int) {
+        root.set-open = false;
+        picker.reset(mode);
+        root.picker-open = true;
+    }
+    public function close-picker() {
+        root.picker-open = false;
+        keys.focus();
+    }
+    public function open-set(d: SetDraft) {
+        root.picker-open = false;
+        set-sheet.load(d);
+        root.set-open = true;
+    }
+    public function close-set() {
+        root.set-open = false;
+        keys.focus();
+    }
+    public function open-routine() {
+        root.picker-open = false;
+        root.set-open = false;
+        routine-sheet.load(Gym.routine-suggestion);
+        root.routine-open = true;
+    }
+    public function close-routine() {
+        routine-sheet.blur();
+        root.routine-open = false;
+        keys.focus();
+    }
+    public function open-settings() {
+        root.picker-open = false;
+        root.set-open = false;
+        root.settings-open = true;
+    }
+    public function close-settings() {
+        root.settings-open = false;
+        keys.focus();
+    }
+
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if event.text == Key.Back || event.text == Key.Escape {
+                if root.set-open {
+                    root.close-set();
+                    return accept;
+                }
+                if root.settings-open {
+                    root.close-settings();
+                    return accept;
+                }
+                if root.routine-open {
+                    root.close-routine();
+                    return accept;
+                }
+                if root.picker-open {
+                    picker.back();
+                    return accept;
+                }
+                if root.tab != 0 {
+                    root.tab = 0;
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        // ── Páginas ──
+        hoy := HoyPage {
+            x: root.content-left + (root.tab == 0 ? 0 : -40px);
+            y: root.content-top;
+            width: root.content-width;
+            wide: root.wide;
+            height: root.height - self.y;
+            opacity: root.tab == 0 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate x { duration: 420ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate opacity { duration: 260ms; easing: ease-out-quad; }
+            bottom-space: root.bottom-space;
+            add-set(id) => {
+                root.open-set(Gym.new-set(id));
+            }
+            edit-set(id) => {
+                root.open-set(Gym.edit-set(id));
+            }
+            adjust-set(id, w, r) => {
+                root.open-set(Gym.planned-set(id, w, r));
+            }
+            show-progress(id) => {
+                Gym.show-progress(id);
+                root.tab = 1;
+            }
+            save-routine => {
+                root.open-routine();
+            }
+        }
+
+        progreso := ProgresoPage {
+            x: root.content-left + (root.tab == 1 ? 0 : 40px);
+            y: root.content-top;
+            width: root.content-width;
+            wide: root.wide;
+            height: root.height - self.y;
+            opacity: root.tab == 1 ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate x { duration: 420ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+            animate opacity { duration: 260ms; easing: ease-out-quad; }
+            active: root.tab == 1;
+            bottom-space: root.bottom-space;
+            choose-exercise => {
+                root.open-picker(1);
+            }
+        }
+
+        // ── Cabecera (fondo negro para que el contenido pase por debajo) ──
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.content-top;
+            background: Theme.bg;
+
+            HorizontalLayout {
+                x: root.inset-left + 20px;
+                y: root.inset-top + 12px;
+                // El icono de 44 px lleva su propio margen interno: se extiende 12 px a la derecha.
+                width: root.width - root.inset-left - root.inset-right - 40px + 12px;
+                height: root.header-height;
+                spacing: 4px;
+
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    Text {
+                        text: "oxide::";
+                        font-family: Theme.font-mono;
+                        font-size: 12px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "forge";
+                        font-family: Theme.font-mono;
+                        font-size: 12px;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: root.date-label;
+                    font-family: Theme.font-mono;
+                    font-size: 12px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                IconButton {
+                    label: "Ajustes";
+                    clicked => {
+                        root.open-settings();
+                    }
+                    IconSliders {
+                        color: Theme.muted;
+                        size: 18px;
+                    }
+                }
+            }
+        }
+
+        // ── Aviso (deshacer, récords) ──
+        Toast {
+            x: root.wide ? (root.width - root.panel-width) / 2 : Theme.nav-side;
+            width: root.wide ? root.panel-width : root.width - 2 * Theme.nav-side;
+            y: root.wide
+                ? root.height - root.inset-bottom - self.height - 16px
+                : root.height - root.nav-bottom - Theme.nav-height - self.height - 10px;
+            shown: root.toast-shown;
+            text: root.toast-text;
+            action: root.toast-action;
+            action-clicked => {
+                root.toast-action-clicked();
+            }
+        }
+
+        // ── Navegación flotante (en horizontal, carril) ──
+        nav := FloatingNav {
+            vertical: root.wide;
+            width: root.wide ? Theme.nav-height : root.width - 2 * Theme.nav-side;
+            height: root.wide ? self.rail-length : Theme.nav-height;
+            x: root.wide ? root.width - root.inset-right - Theme.nav-side - self.width : Theme.nav-side;
+            y: root.wide
+                ? root.content-top + max(0px, (root.height - root.inset-bottom - root.content-top - self.height) / 2)
+                : root.height - root.nav-bottom - self.height;
+            // En el carril las pestañas son cuadradas: «PROGRESO» no cabe.
+            tabs: root.wide ? ["HOY", "PROG."] : ["HOY", "PROGRESO"];
+            current <=> root.tab;
+            action-label: "Añadir ejercicio";
+            action => {
+                root.open-picker(0);
+            }
+        }
+
+        // ── Hojas ──
+        picker := PickerSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.picker-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            picked(id) => {
+                if self.mode == 0 {
+                    Gym.add-exercise(id);
+                    root.tab = 0;
+                    root.close-picker();
+                    hoy.reveal-last();
+                } else {
+                    Gym.show-progress(id);
+                    root.close-picker();
+                }
+            }
+            routine-loaded => {
+                root.tab = 0;
+                root.close-picker();
+            }
+            refocus => {
+                keys.focus();
+            }
+            dismiss => {
+                root.close-picker();
+            }
+        }
+
+        routine-sheet := RoutineSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.routine-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            count: Gym.session.length;
+            saved => {
+                root.close-routine();
+            }
+            dismiss => {
+                root.close-routine();
+            }
+        }
+
+        SettingsSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.settings-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            dismiss => {
+                root.close-settings();
+            }
+        }
+
+        set-sheet := SetSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.set-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            done => {
+                root.close-set();
+            }
+            dismiss => {
+                root.close-set();
+            }
+        }
+    }
+}

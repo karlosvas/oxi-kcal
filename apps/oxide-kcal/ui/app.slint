@@ -1,18 +1,23 @@
 // oxide::kcal — ventana principal: cabecera, Hoy / Peso, navegación flotante y hojas.
 
-import { Theme, Patina, Motion, FloatingNav, Toast, IconButton, IconSliders } from "@oxide-theme";
+import { Theme, Patina, Motion, FloatingNav, Toast, IconButton, IconSliders, ThemeOption } from "@oxide-theme";
 import { HoyPage, MacroInfo, FoodRow, MealRow } from "hoy.slint";
 import { PesoPage, WeightRow, StatInfo } from "peso.slint";
 import { GoalsSheet } from "sheets.slint";
 import { EditFoodSheet, EditFood } from "edit_food.slint";
+import { Calc, CalcTarget, ProfileSheet, PhaseSheet } from "calc.slint";
 import { Voice, VoiceCard, MicButton, VoiceStrip, VoiceReview } from "voice.slint";
+import { Scan, ScanResult } from "scan.slint";
 import {
     AddFoodSheet, Pantry, CatalogRow, SelectedItem, PortionInfo, RecipeRow, RecipeLine, RecipeInfo,
 } from "add_food.slint";
 
 export { MacroInfo, FoodRow, MealRow, EditFood, WeightRow, StatInfo }
+export { Theme, ThemeOption }
 export { Patina, Motion, Pantry, CatalogRow, SelectedItem, PortionInfo, RecipeRow, RecipeLine, RecipeInfo }
 export { Voice, VoiceCard }
+export { Calc, CalcTarget }
+export { Scan, ScanResult }
 
 export component AppWindow inherits Window {
     title: "oxide::kcal";
@@ -49,6 +54,11 @@ export component AppWindow inherits Window {
     pure callback validate-goals(string, string, string, string) -> bool;
     callback save-goals(string, string, string, string) -> bool;
 
+    // ── Color del tema (Ajustes) ──
+    in property <[ThemeOption]> themes;
+    in property <int> theme-index;
+    callback choose-theme(int);
+
     // ── Aviso ──
     in property <bool> toast-shown;
     in property <string> toast-text;
@@ -83,6 +93,8 @@ export component AppWindow inherits Window {
     property <bool> add-open;
     property <bool> goals-open;
     property <bool> edit-open;
+    property <bool> profile-open;
+    property <bool> phase-open;
 
     property <length> inset-top: max(self.safe-area-insets.top, 0px);
     property <length> inset-bottom: max(self.safe-area-insets.bottom, 0px);
@@ -146,6 +158,23 @@ export component AppWindow inherits Window {
         root.edit-open = false;
         keys.focus();
     }
+    public function open-profile() {
+        profile-sheet.load();
+        root.profile-open = true;
+    }
+    public function close-profile() {
+        profile-sheet.blur();
+        root.profile-open = false;
+        keys.focus();
+    }
+    public function open-phase() {
+        phase-sheet.load();
+        root.phase-open = true;
+    }
+    public function close-phase() {
+        root.phase-open = false;
+        keys.focus();
+    }
 
     init => {
         keys.focus();
@@ -174,6 +203,14 @@ export component AppWindow inherits Window {
                 }
                 if root.edit-open {
                     root.close-edit();
+                    return accept;
+                }
+                if root.profile-open {
+                    root.close-profile();
+                    return accept;
+                }
+                if root.phase-open {
+                    root.close-phase();
                     return accept;
                 }
                 if root.tab != 0 {
@@ -259,6 +296,12 @@ export component AppWindow inherits Window {
             chart-description: root.chart-description;
             stats: root.stats;
             history: root.history;
+            edit-profile => {
+                root.open-profile();
+            }
+            edit-phase => {
+                root.open-phase();
+            }
         }
 
         // ── Cabecera (fondo negro para que el contenido pase por debajo) ──
@@ -303,7 +346,7 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
                 IconButton {
-                    label: "Editar objetivos";
+                    label: "Ajustes";
                     clicked => {
                         root.open-goals();
                     }
@@ -435,6 +478,11 @@ export component AppWindow inherits Window {
             top-inset: root.inset-top;
             bottom-inset: root.inset-bottom;
             keyboard-height: root.keyboard-height;
+            themes: root.themes;
+            theme-index: root.theme-index;
+            choose-theme(i) => {
+                root.choose-theme(i);
+            }
             validate(k, p, c, f) => {
                 return root.validate-goals(k, p, c, f);
             }
@@ -471,6 +519,34 @@ export component AppWindow inherits Window {
             }
             dismiss => {
                 root.close-edit();
+            }
+        }
+
+        profile-sheet := ProfileSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.profile-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            dismiss => {
+                root.close-profile();
+            }
+        }
+
+        phase-sheet := PhaseSheet {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            open: root.phase-open;
+            top-inset: root.inset-top;
+            bottom-inset: root.inset-bottom;
+            keyboard-height: root.keyboard-height;
+            dismiss => {
+                root.close-phase();
             }
         }
     }

@@ -20,12 +20,28 @@ pub struct Texture {
     pub rgba: Vec<u8>,
 }
 
-// Tonos de óxido: de hierro quemado a rojo óxido; sin naranjas vivos.
-const DARK: [f32; 3] = [58.0, 20.0, 14.0];
-const MID: [f32; 3] = [112.0, 38.0, 24.0];
-const LIGHT: [f32; 3] = [168.0, 70.0, 44.0];
+/// Tonos de la pátina: fondo de la mancha, tono medio y halo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub dark: [f32; 3],
+    pub mid: [f32; 3],
+    pub light: [f32; 3],
+}
 
+impl Palette {
+    /// Óxido de hierro (oxide::kcal): de hierro quemado a rojo óxido; sin naranjas vivos.
+    pub const RUST: Palette = Palette { dark: [58.0, 20.0, 14.0], mid: [112.0, 38.0, 24.0], light: [168.0, 70.0, 44.0] };
+    /// Óxido azulado (oxide::forge): acero pavonado con manchas de cobalto.
+    pub const COBALT: Palette = Palette { dark: [14.0, 28.0, 48.0], mid: [28.0, 62.0, 104.0], light: [64.0, 112.0, 160.0] };
+}
+
+/// Pátina de óxido de hierro.
 pub fn generate(width: u32, height: u32, shape: Shape, seed: u32) -> Texture {
+    generate_with(width, height, shape, seed, Palette::RUST)
+}
+
+pub fn generate_with(width: u32, height: u32, shape: Shape, seed: u32, palette: Palette) -> Texture {
+    let Palette { dark, mid, light } = palette;
     let (w, h) = (width as f32, height as f32);
     // La escala del ruido sigue al lado corto para que el grano sea similar en todas las formas.
     let scale = h.min(w) / 4.5;
@@ -52,8 +68,8 @@ pub fn generate(width: u32, height: u32, shape: Shape, seed: u32) -> Texture {
             let pit_from = 0.83 - 0.12 * edge;
             let pit = smoothstep(pit_from, pit_from + 0.05, grain) * (0.25 + 0.75 * edge);
 
-            let base = lerp3(DARK, MID, tone);
-            let color = lerp3(base, LIGHT, halo * 0.9);
+            let base = lerp3(dark, mid, tone);
+            let color = lerp3(base, light, halo * 0.9);
             // Opacidad moteada: el metal asoma entre el óxido.
             let mottle = 0.30 + 0.55 * tone + 0.15 * grain;
             let alpha = (coverage * mottle + halo * 0.22 + pit * 0.6).clamp(0.0, 0.9);
@@ -62,7 +78,7 @@ pub fn generate(width: u32, height: u32, shape: Shape, seed: u32) -> Texture {
             if alpha <= 0.0 {
                 continue;
             }
-            let color = if pit > coverage * mottle { DARK } else { color };
+            let color = if pit > coverage * mottle { dark } else { color };
             let i = ((py * width + px) * 4) as usize;
             rgba[i] = color[0] as u8;
             rgba[i + 1] = color[1] as u8;

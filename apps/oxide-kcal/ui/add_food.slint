@@ -1,9 +1,11 @@
 // Hoja «Añadir alimento»: COMUNES (lista con buscador) · RECETAS (conjuntos) · NUEVO (añadir a la lista).
+// Desde COMUNES y NUEVO se puede escanear el código de barras de un producto.
 
 import {
     Theme, Sheet, Field, Segmented, PrimaryButton, GhostButton, IconButton, IconClose, IconChevron,
     Label, Mono, Sans, DotValue, FadeIn,
 } from "@oxide-theme";
+import { Scan, ScanView, IconBarcode } from "scan.slint";
 
 export struct CatalogRow {
     id: int,
@@ -75,7 +77,8 @@ export global Pantry {
     pure callback step(int, string, int) -> string;
     callback add-to-day(int, string, int) -> bool;
     pure callback validate-item(string, int, string, string, string, string, string) -> bool;
-    callback save-item(int, string, int, string, string, string, string, string) -> int;
+    // El último argumento es el código de barras del que sale (o vacío).
+    callback save-item(int, string, int, string, string, string, string, string, string) -> int;
     callback remove-item(int);
     // Recetas
     callback open-recipe(int);
@@ -150,6 +153,21 @@ component ListRow inherits Rectangle {
     }
 }
 
+// Botón redondo del escáner, a la derecha de un campo.
+component ScanButton inherits VerticalLayout {
+    callback clicked();
+    alignment: center;
+    IconButton {
+        label: "Escanear código de barras";
+        size: 56px;
+        fill: Theme.chip;
+        clicked => {
+            root.clicked();
+        }
+        IconBarcode { }
+    }
+}
+
 // Buscador + lista de alimentos.
 component CatalogPicker inherits VerticalLayout {
     // La lista está arriba del todo: arrastrar hacia abajo cierra la hoja en vez de hacer scroll.
@@ -158,26 +176,36 @@ component CatalogPicker inherits VerticalLayout {
     in-out property <string> query;
     callback picked(int);
     callback create(string);
+    callback scan();
     callback back();
     callback back-pressed();
 
     spacing: 10px;
 
-    Field {
-        label: "BUSCAR";
-        placeholder: "leche, arroz, pollo…";
-        text <=> root.query;
-        input-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
-        edited => {
-            Pantry.search(self.text);
-        }
-        accepted => {
-            if Pantry.catalog.length > 0 {
-                root.picked(Pantry.catalog[0].id);
+    HorizontalLayout {
+        spacing: Theme.gap;
+        Field {
+            horizontal-stretch: 1;
+            label: "BUSCAR";
+            placeholder: "leche, arroz, pollo…";
+            text <=> root.query;
+            input-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
+            edited => {
+                Pantry.search(self.text);
+            }
+            accepted => {
+                if Pantry.catalog.length > 0 {
+                    root.picked(Pantry.catalog[0].id);
+                }
+            }
+            back-pressed => {
+                root.back-pressed();
             }
         }
-        back-pressed => {
-            root.back-pressed();
+        ScanButton {
+            clicked => {
+                root.scan();
+            }
         }
     }
 
@@ -669,11 +697,14 @@ component RecipeEditor inherits VerticalLayout {
 component ItemForm inherits VerticalLayout {
     in property <bool> editing;
     in property <string> prefill-name;
+    // Viene del escáner: valores de `Scan.result` y el código se asocia al guardar.
+    in property <bool> from-scan;
     // Al llegar deslizando no se abre el teclado: interrumpiría el gesto.
     in property <bool> autofocus: true;
     callback saved(int);
     callback cancel();
     callback removed();
+    callback scan();
     callback back-pressed();
 
     property <int> unit: 0;
@@ -683,7 +714,7 @@ component ItemForm inherits VerticalLayout {
     property <bool> valid: Pantry.validate-item(name.text, root.unit, kcal.text, protein.text, carbs.text, fat.text, portion.text);
 
     function save() {
-        root.after-save(Pantry.save-item(root.editing ? Pantry.selected.id : -1, name.text, root.unit, kcal.text, protein.text, carbs.text, fat.text, portion.text));
+        root.after-save(Pantry.save-item(root.editing ? Pantry.selected.id : -1, name.text, root.unit, kcal.text, protein.text, carbs.text, fat.text, portion.text, root.from-scan ? Scan.result.code : ""));
     }
     function after-save(id: int) {
         if id >= 0 {
@@ -700,6 +731,22 @@ component ItemForm inherits VerticalLayout {
             carbs.text = Pantry.selected.carbs-text;
             fat.text = Pantry.selected.fat-text;
             portion.text = Pantry.selected.portion;
+        } else if root.from-scan {
+            name.text = Scan.result.name;
+            root.unit = Scan.result.unit;
+            kcal.text = Scan.result.kcal;
+            protein.text = Scan.result.protein;
+            carbs.text = Scan.result.carbs;
+            fat.text = Scan.result.fat;
+            portion.text = Scan.result.portion;
+            // Con los valores ya escritos basta con revisarlos: sin teclado.
+            if Scan.result.kind != 1 {
+                if name.text == "" {
+                    name.focus();
+                } else {
+                    kcal.focus();
+                }
+            }
         } else {
             name.text = root.prefill-name;
             portion.text = "100";
@@ -711,15 +758,30 @@ component ItemForm inherits VerticalLayout {
 
     spacing: 12px;
 
-    name := Field {
-        label: "NOMBRE";
-        placeholder: "Barrita proteica";
-        input-hints: { capitalization: CapitalizationMode.sentences, auto-correct: true, auto-complete: true };
-        accepted => {
-            kcal.focus();
+    if root.from-scan && !root.editing: Label {
+        text: Scan.result.note;
+        font-size: 10px;
+        color: Scan.result.kind == 1 ? Theme.muted : Theme.accent;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        name := Field {
+            horizontal-stretch: 1;
+            label: "NOMBRE";
+            placeholder: "Barrita proteica";
+            input-hints: { capitalization: CapitalizationMode.sentences, auto-correct: true, auto-complete: true };
+            accepted => {
+                kcal.focus();
+            }
+            back-pressed => {
+                root.back-pressed();
+            }
         }
-        back-pressed => {
-            root.back-pressed();
+        if !root.editing: ScanButton {
+            clicked => {
+                root.scan();
+            }
         }
     }
 
@@ -841,6 +903,7 @@ component ItemForm inherits VerticalLayout {
 
 // Vistas: 0 lista · 1 cantidad (al día) · 2 recetas · 3 receta · 4 editor de receta
 //         5 elegir alimento para la receta · 6 cantidad (a la receta) · 7 formulario de alimento
+//         8 escáner
 export component AddFoodSheet inherits Sheet {
     title: "AÑADIR ALIMENTO";
     in-out property <int> meal;
@@ -860,6 +923,22 @@ export component AddFoodSheet inherits Sheet {
     property <string> prefill-name;
     // De dónde se abrió el formulario de alimento: 0 lista, 1 receta.
     property <int> form-context;
+    // Escáner: para qué se escanea (0 día, 1 receta), vista a la que vuelve y si el
+    // formulario lleva lo escaneado.
+    property <int> scan-context;
+    property <int> scan-return;
+    property <bool> from-scan;
+    // La cámara solo está abierta mientras se ve el escáner.
+    property <bool> scanning: root.open && root.view == 8;
+    changed scanning => {
+        if !self.scanning {
+            Scan.stop();
+        }
+    }
+    property <int> scan-results: Scan.results;
+    changed scan-results => {
+        root.scan-finished();
+    }
 
     fill: root.view == 0 || root.view == 2 || root.view == 4 || root.view == 5;
 
@@ -895,7 +974,8 @@ export component AddFoodSheet inherits Sheet {
     function go(v: int) {
         root.refocus();
         root.view = v;
-        root.tab = v <= 1 ? 0 : v <= 6 ? 1 : 2;
+        // El escáner se queda en la sección desde la que se abrió.
+        root.tab = v == 8 ? root.tab : v <= 1 ? 0 : v <= 6 ? 1 : 2;
     }
 
     public function reset(meal-index: int) {
@@ -929,6 +1009,8 @@ export component AddFoodSheet inherits Sheet {
             root.go(root.editing-line >= 0 ? 4 : 5);
         } else if root.view == 7 {
             root.cancel-item();
+        } else if root.view == 8 {
+            root.go(root.scan-return);
         } else {
             root.dismiss();
         }
@@ -949,9 +1031,35 @@ export component AddFoodSheet inherits Sheet {
 
     function new-item(name: string, context: int) {
         root.editing-item = false;
+        root.from-scan = false;
         root.prefill-name = name;
         root.form-context = context;
         root.go(7);
+    }
+
+    function start-scan(context: int) {
+        root.scan-context = context;
+        root.scan-return = root.view;
+        root.go(8);
+    }
+
+    // Ya guardado: directo a la cantidad. Si no, formulario con lo que se haya encontrado.
+    function scan-finished() {
+        if root.view != 8 {
+            return;
+        }
+        if Scan.result.kind == 0 {
+            if root.scan-context == 1 {
+                root.pick-for-recipe(Scan.result.item-id);
+            } else {
+                root.pick-for-day(Scan.result.item-id);
+            }
+        } else {
+            root.editing-item = false;
+            root.from-scan = true;
+            root.form-context = root.scan-context;
+            root.go(7);
+        }
     }
 
     function item-saved(id: int) {
@@ -969,6 +1077,7 @@ export component AddFoodSheet inherits Sheet {
         if root.editing-item {
             root.go(1);
         } else {
+            root.from-scan = false;
             root.go(root.form-context == 1 ? 5 : 0);
         }
     }
@@ -1075,6 +1184,9 @@ export component AddFoodSheet inherits Sheet {
                         }
                         create(q) => {
                             root.new-item(q, 0);
+                        }
+                        scan => {
+                            root.start-scan(0);
                         }
                         back-pressed => {
                             root.back();
@@ -1205,6 +1317,9 @@ export component AddFoodSheet inherits Sheet {
                         create(q) => {
                             root.new-item(q, 1);
                         }
+                        scan => {
+                            root.start-scan(1);
+                        }
                         back => {
                             root.go(4);
                         }
@@ -1243,6 +1358,7 @@ export component AddFoodSheet inherits Sheet {
                     ItemForm {
                         editing: root.editing-item;
                         prefill-name: root.prefill-name;
+                        from-scan: root.from-scan;
                         autofocus: root.phase == 0;
                         saved(id) => {
                             root.item-saved(id);
@@ -1255,7 +1371,19 @@ export component AddFoodSheet inherits Sheet {
                             root.editing-item = false;
                             root.go(0);
                         }
+                        scan => {
+                            root.start-scan(root.form-context);
+                        }
                         back-pressed => {
+                            root.back();
+                        }
+                    }
+                }
+
+                if root.view == 8: FadeIn {
+                    vertical-stretch: 0;
+                    ScanView {
+                        cancel => {
                             root.back();
                         }
                     }

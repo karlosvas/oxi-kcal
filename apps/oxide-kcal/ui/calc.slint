@@ -1,0 +1,434 @@
+// Calculadora de Peso: gasto estimado, las cinco opciones con macros y hojas de datos y fase.
+
+import {
+    Theme, Card, Chip, Label, Mono, Sans, DotValue, Sheet, Field, Segmented, PrimaryButton,
+    GhostButton, IconButton, IconSliders, StepButton,
+} from "@oxide-theme";
+
+export struct CalcTarget {
+    name: string,
+    detail: string,
+    kcal: string,
+    recommended: bool,
+}
+
+export global Calc {
+    in property <bool> configured;
+    in property <bool> ready;
+    in property <string> tdee;
+    in property <string> source;
+    in property <string> details;
+    in property <string> phase-text;
+    in property <string> phase-since;
+    in property <bool> has-phase;
+    in property <string> note;
+    in property <[CalcTarget]> targets;
+
+    in property <int> sex;
+    in property <string> birth-year;
+    in property <string> height;
+    in property <string> body-fat;
+    in property <int> activity: 2;
+    in property <int> phase-kind: 1;
+    in property <int> phase-offset;
+
+    pure callback activity-text(int) -> string;
+    pure callback validate-profile(int, string, string, string, int) -> bool;
+    callback save-profile(int, string, string, string, int) -> bool;
+    pure callback phase-date(int) -> string;
+    callback save-phase(int, int);
+}
+
+component TargetItem inherits Rectangle {
+    in property <CalcTarget> item;
+    in property <bool> last;
+    accessible-role: list-item;
+    accessible-label: root.item.name + (root.item.recommended ? ", recomendado" : "") + ", " + root.item.kcal + " kcal, " + root.item.detail;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-top: 14px;
+            padding-bottom: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Sans {
+                        text: root.item.name;
+                        color: root.item.recommended ? Theme.accent : Theme.ink;
+                    }
+                    if root.item.recommended: Chip {
+                        text: "RECOMENDADO";
+                    }
+                }
+                Label {
+                    text: root.item.detail;
+                    font-size: 10px;
+                    letter-spacing: 0;
+                    overflow: elide;
+                }
+            }
+            Mono {
+                text: root.item.kcal + " kcal";
+                color: root.item.recommended ? Theme.accent : Theme.ink;
+                horizontal-alignment: right;
+            }
+        }
+        if !root.last: Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+    }
+}
+
+component CalcHeader inherits HorizontalLayout {
+    callback edit();
+    Label {
+        horizontal-stretch: 1;
+        text: "CALCULADORA";
+    }
+    if Calc.configured: IconButton {
+        label: "Editar mis datos";
+        clicked => {
+            root.edit();
+        }
+        IconSliders {
+            color: Theme.muted;
+            size: 18px;
+        }
+    }
+}
+
+export component CalcCard inherits Card {
+    callback edit-profile();
+    callback edit-phase();
+    radius: Theme.radius-list;
+    height: Calc.ready ? full.preferred-height : setup.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: "Calculadora";
+
+    setup := VerticalLayout {
+        width: root.width;
+        visible: !Calc.ready;
+        padding-left: Theme.pad-list;
+        padding-right: Theme.pad-list;
+        padding-top: 14px;
+        padding-bottom: 20px;
+        spacing: 12px;
+
+        CalcHeader {
+            edit => {
+                root.edit-profile();
+            }
+        }
+        Sans {
+            text: Calc.configured
+                ? "Registra tu peso para calcular tus calorías."
+                : "Introduce tus datos y te digo cuántas calorías te tocan para bajar, mantener o subir de peso, con sus macros.";
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        if !Calc.configured: PrimaryButton {
+            text: "CONFIGURAR";
+            clicked => {
+                root.edit-profile();
+            }
+        }
+    }
+
+    full := VerticalLayout {
+        width: root.width;
+        visible: Calc.ready;
+        padding-left: Theme.pad-list;
+        padding-right: Theme.pad-list;
+        padding-top: 14px;
+        padding-bottom: 8px;
+        spacing: 12px;
+
+        CalcHeader {
+            edit => {
+                root.edit-profile();
+            }
+        }
+
+        VerticalLayout {
+            spacing: 8px;
+            Label {
+                text: "MANTENIMIENTO";
+                font-size: 10px;
+            }
+            DotValue {
+                value: Calc.tdee;
+                unit: "kcal/día";
+                size: 48px;
+                unit-size: 11px;
+            }
+            Label {
+                text: Calc.source;
+                font-size: 10px;
+                letter-spacing: 0;
+                wrap: word-wrap;
+            }
+            Label {
+                text: Calc.details;
+                font-size: 10px;
+                letter-spacing: 0;
+                wrap: word-wrap;
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 4px;
+                Sans {
+                    text: Calc.phase-text;
+                }
+                Label {
+                    text: Calc.phase-since;
+                    font-size: 10px;
+                    letter-spacing: 0;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                GhostButton {
+                    text: Calc.has-phase ? "CAMBIAR" : "EMPEZAR";
+                    clicked => {
+                        root.edit-phase();
+                    }
+                }
+            }
+        }
+
+        Sans {
+            text: Calc.note;
+            font-size: 13px;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+
+        VerticalLayout {
+            for item[i] in Calc.targets: TargetItem {
+                item: item;
+                last: i == Calc.targets.length - 1;
+            }
+        }
+    }
+}
+
+export component ProfileSheet inherits Sheet {
+    title: "TUS DATOS";
+
+    property <int> sex;
+    property <int> activity: 2;
+    property <bool> valid: Calc.validate-profile(root.sex, year.text, height.text, fat.text, root.activity);
+
+    public function load() {
+        root.sex = Calc.sex;
+        root.activity = Calc.activity;
+        year.text = Calc.birth-year;
+        height.text = Calc.height;
+        fat.text = Calc.body-fat;
+    }
+    public function blur() {
+        year.blur();
+        height.blur();
+        fat.blur();
+    }
+    function try-submit() {
+        if root.valid && Calc.save-profile(root.sex, year.text, height.text, fat.text, root.activity) {
+            root.blur();
+            root.dismiss();
+        }
+    }
+
+    Segmented {
+        label: "Sexo";
+        options: ["HOMBRE", "MUJER"];
+        current <=> root.sex;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        year := Field {
+            label: "NACIDO EN";
+            placeholder: "1996";
+            input-type: InputType.number;
+            accepted => {
+                height.focus();
+            }
+            back-pressed => {
+                root.dismiss();
+            }
+        }
+        height := Field {
+            label: "ALTURA";
+            placeholder: "180";
+            suffix: "cm";
+            input-type: InputType.decimal;
+            accepted => {
+                fat.focus();
+            }
+            back-pressed => {
+                root.dismiss();
+            }
+        }
+        fat := Field {
+            label: "GRASA";
+            placeholder: "opc.";
+            suffix: "%";
+            input-type: InputType.decimal;
+            accepted => {
+                root.try-submit();
+            }
+            back-pressed => {
+                root.dismiss();
+            }
+        }
+    }
+
+    Sans {
+        text: "Con tu % de grasa el cálculo parte de tu masa magra, así cuenta el músculo que tienes. Sin él se estima solo con peso, altura y edad.";
+        font-size: 13px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+        Label {
+            text: "ACTIVIDAD";
+            font-size: 10px;
+        }
+        Segmented {
+            label: "Nivel de actividad";
+            options: ["1", "2", "3", "4", "5"];
+            current <=> root.activity;
+        }
+        Sans {
+            text: Calc.activity-text(root.activity);
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+
+    PrimaryButton {
+        text: "GUARDAR";
+        enabled: root.valid;
+        clicked => {
+            root.try-submit();
+        }
+    }
+}
+
+export component PhaseSheet inherits Sheet {
+    title: "FASE";
+
+    property <int> kind: 1;
+    property <int> offset;
+
+    public function load() {
+        root.kind = Calc.phase-kind;
+        root.offset = Calc.phase-offset;
+    }
+
+    Segmented {
+        label: "Fase";
+        options: ["MANTENER", "DÉFICIT", "SUPERÁVIT"];
+        current <=> root.kind;
+    }
+
+    VerticalLayout {
+        spacing: 12px;
+        Label {
+            text: "EMPECÉ EL";
+            font-size: 10px;
+        }
+        HorizontalLayout {
+            alignment: space-between;
+            VerticalLayout {
+                alignment: center;
+                StepButton {
+                    minus: true;
+                    label: "Un día antes";
+                    step => {
+                        root.offset = Math.min(365, root.offset + 1);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Sans {
+                    text: Calc.phase-date(root.offset);
+                    font-size: 22px;
+                    horizontal-alignment: center;
+                }
+                Label {
+                    text: root.offset == 0 ? "HOY" : root.offset == 1 ? "AYER" : "HACE \{root.offset} DÍAS";
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                StepButton {
+                    minus: false;
+                    label: "Un día después";
+                    step => {
+                        root.offset = Math.max(0, root.offset - 1);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.gap;
+            alignment: center;
+            GhostButton {
+                text: "−1 SEMANA";
+                clicked => {
+                    root.offset = Math.min(365, root.offset + 7);
+                }
+            }
+            GhostButton {
+                text: "HOY";
+                enabled: root.offset != 0;
+                clicked => {
+                    root.offset = 0;
+                }
+            }
+        }
+    }
+
+    Sans {
+        text: root.kind == 1
+            ? "Las primeras semanas se puede apretar más; con el tiempo te recomiendo un déficit más suave y, a partir de 12 semanas, un descanso en mantenimiento."
+            : root.kind == 2
+            ? "Con años de entreno, un superávit suave basta: más rápido suele ser sobre todo grasa."
+            : "Mantener tu peso actual comiendo lo que gastas.";
+        font-size: 13px;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+
+    PrimaryButton {
+        text: "GUARDAR";
+        clicked => {
+            Calc.save-phase(root.kind, root.offset);
+            root.dismiss();
+        }
+    }
+}

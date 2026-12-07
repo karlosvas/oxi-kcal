@@ -1,0 +1,119 @@
+// Escáner de códigos de barras: vista previa de la cámara y búsqueda en Open Food Facts.
+
+import { Theme, GhostButton, Label } from "@oxide-theme";
+
+// Resultado de un escaneo. `kind`: 0 alimento ya guardado (`item-id`) · 1 encontrado
+// en Open Food Facts (valores ya escritos) · 2 sin datos (formulario a mano).
+export struct ScanResult {
+    kind: int,
+    code: string,
+    item-id: int,
+    name: string,
+    unit: int,
+    kcal: string,
+    protein: string,
+    carbs: string,
+    fat: string,
+    portion: string,
+    note: string,
+}
+
+// Puente con Rust (`scan.rs`).
+export global Scan {
+    // 0 parado · 1 cámara buscando el código · 2 consultando Open Food Facts
+    in property <int> state;
+    in property <image> frame;
+    in property <string> status;
+    in property <ScanResult> result;
+    // Sube con cada resultado nuevo.
+    in property <int> results;
+    callback start();
+    callback stop();
+}
+
+export component IconBarcode {
+    in property <color> color: Theme.ink;
+    in property <length> size: 22px;
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        commands: "M4 6V18 M7.5 6V18 M10.5 6V15 M13.5 6V15 M16.5 6V18 M20 6V18";
+    }
+}
+
+// Visor: lo que ve la cámara (en gris) con la guía donde colocar el código.
+export component ScanView inherits VerticalLayout {
+    callback cancel();
+
+    spacing: 12px;
+
+    init => {
+        Scan.start();
+    }
+
+    viewport := Rectangle {
+        height: self.width * 0.75;
+        border-radius: Theme.radius-field;
+        clip: true;
+        background: Theme.chip;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: Scan.frame;
+            image-fit: cover;
+            opacity: Scan.state == 2 ? 0.45 : 1;
+            animate opacity { duration: 200ms; }
+        }
+
+        guide := Rectangle {
+            width: parent.width * 0.82;
+            height: parent.height * 0.46;
+            border-radius: 16px;
+            border-width: 2px;
+            border-color: Scan.state == 1 ? Theme.accent : Theme.ink.transparentize(0.6);
+            animate border-color { duration: 200ms; }
+        }
+
+        // Línea de lectura que barre la guía mientras busca.
+        if Scan.state == 1: Rectangle {
+            x: guide.x + 12px;
+            width: guide.width - 24px;
+            height: 2px;
+            y: guide.y + guide.height / 2 + (guide.height / 2 - 14px) * sin((animation-tick() / 1ms) * 0.18deg);
+            background: Theme.accent;
+        }
+    }
+
+    Label {
+        text: Scan.status;
+        horizontal-alignment: center;
+        font-size: 10px;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        alignment: center;
+        GhostButton {
+            text: "CANCELAR";
+            clicked => {
+                root.cancel();
+            }
+        }
+        if Scan.state == 0: GhostButton {
+            text: "REINTENTAR";
+            text-color: Theme.accent;
+            clicked => {
+                Scan.start();
+            }
+        }
+    }
+}

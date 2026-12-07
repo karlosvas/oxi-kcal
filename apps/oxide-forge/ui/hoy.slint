@@ -1,0 +1,509 @@
+// Pantalla Hoy (Bento): cuántos ejercicios mejoran a la última vez, tres cifras y una tarjeta por
+// ejercicio con lo que se hizo la última vez, lo que toca hoy y las series apuntadas.
+
+import {
+    Theme, Card, Ring, Chip, Label, Mono, DotCounter, Sans, GhostButton, FadeIn, IconChevron,
+    IconButton, IconClose,
+} from "@oxide-theme";
+import { Gym, TileInfo, ExerciseCard, SetRow } from "bridge.slint";
+
+component TileCard inherits Card {
+    in property <TileInfo> info;
+    in property <int> index;
+    radius: Theme.radius-macro;
+    enter-delay: 80ms + self.index * 60ms;
+    accessible-role: groupbox;
+    accessible-label: root.info.label + " " + root.info.value + " " + root.info.caption;
+
+    VerticalLayout {
+        padding: Theme.pad-macro;
+        alignment: space-between;
+
+        Label {
+            text: root.info.label;
+            font-size: 10px;
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+            DotCounter {
+                value: root.info.value;
+                font-size: 34px;
+            }
+            Label {
+                text: root.info.caption;
+                font-size: 10px;
+                letter-spacing: 0;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Iconos de las filas de serie (retícula de 24, trazo redondeado como los del tema).
+component IconPencil {
+    in property <color> color: Theme.muted;
+    in property <length> size: 16px;
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M4 20H8L19 9L15 5L4 16Z M13 7L17 11";
+    }
+}
+
+component IconCheck {
+    in property <color> color: Theme.accent;
+    in property <length> size: 18px;
+    width: root.size;
+    height: root.size;
+    accessible-role: none;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: 2.4px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M5 12.5L10 17.5L19 7";
+    }
+}
+
+// Serie de hoy. Apuntada: tocarla o «✎» la edita y «×» la borra (con «Deshacer»).
+// Prevista (en gris): «✓» la apunta tal cual y tocarla o «✎» permite ajustarla antes.
+component SetItem inherits FadeIn {
+    in property <SetRow> item;
+    in property <bool> last;
+    callback edit();
+    callback delete();
+    callback confirm();
+
+    border-radius: 12px;
+    background: touch.pressed ? Theme.chip : transparent;
+    animate background { duration: 140ms; }
+    accessible-role: button;
+    accessible-label: "Serie " + root.item.index + ": " + root.item.text
+        + (root.item.planned ? ", prevista" : "") + (root.item.record ? ", récord" : "") + ". Editar";
+    accessible-action-default => {
+        root.edit();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.edit();
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            spacing: 10px;
+            Mono {
+                width: 18px;
+                text: root.item.index;
+                font-size: 13px;
+                color: Theme.muted;
+            }
+            Mono {
+                horizontal-stretch: 1;
+                text: root.item.text;
+                color: root.item.planned ? Theme.muted : Theme.ink;
+                overflow: elide;
+            }
+            if root.item.record: VerticalLayout {
+                alignment: center;
+                Chip {
+                    horizontal-stretch: 0;
+                    text: "RÉCORD";
+                }
+            }
+            Label {
+                text: root.item.detail;
+                font-size: 10px;
+                letter-spacing: 0;
+                horizontal-alignment: right;
+            }
+            if root.item.planned: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    label: "Apuntar serie " + root.item.index + " tal cual";
+                    size: 40px;
+                    fill: Theme.chip;
+                    clicked => {
+                        root.confirm();
+                    }
+                    IconCheck { }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    label: (root.item.planned ? "Ajustar serie " : "Editar serie ") + root.item.index;
+                    size: 40px;
+                    clicked => {
+                        root.edit();
+                    }
+                    IconPencil { }
+                }
+            }
+            if !root.item.planned: VerticalLayout {
+                alignment: center;
+                IconButton {
+                    label: "Borrar serie " + root.item.index;
+                    size: 40px;
+                    clicked => {
+                        root.delete();
+                    }
+                    IconClose {
+                        color: Theme.muted;
+                        size: 16px;
+                    }
+                }
+            }
+        }
+        if !root.last: Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+    }
+}
+
+// Recuadro «la última vez» / «hoy toca».
+component InfoBox inherits Rectangle {
+    in property <string> label;
+    in property <color> accent: Theme.ink;
+    background: Theme.chip;
+    border-radius: 18px;
+    // Mitades iguales sea cual sea el texto (lo que no cabe se recorta con «…»).
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        alignment: start;
+        Label {
+            text: root.label;
+            font-size: 9px;
+            overflow: elide;
+        }
+        @children
+    }
+}
+
+component ExerciseItem inherits Card {
+    in property <ExerciseCard> info;
+    in property <int> index;
+    callback add-set();
+    callback edit-set(int);
+    // Serie prevista: abrir la hoja con sus valores para ajustarla antes de apuntarla.
+    callback adjust-set(int, int);
+    callback show-progress();
+    callback remove();
+
+    radius: Theme.radius-list;
+    enter-delay: 200ms + Math.min(root.index, 6) * 60ms;
+    accessible-role: groupbox;
+    accessible-label: root.info.name;
+
+    VerticalLayout {
+        padding-left: Theme.pad-list;
+        padding-right: Theme.pad-list;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        spacing: 12px;
+
+        // Cabecera: nombre y grupo; lleva a su progreso.
+        Rectangle {
+            border-radius: 12px;
+            background: head-touch.pressed ? Theme.chip : transparent;
+            animate background { duration: 140ms; }
+            accessible-role: button;
+            accessible-label: root.info.name + ", " + root.info.meta + ". Ver progreso";
+            accessible-action-default => {
+                root.show-progress();
+            }
+            head-touch := TouchArea {
+                clicked => {
+                    root.show-progress();
+                }
+            }
+            HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Sans {
+                        text: root.info.name;
+                        font-size: 17px;
+                        overflow: elide;
+                    }
+                    Label {
+                        text: root.info.meta;
+                        font-size: 10px;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconChevron { }
+                }
+                // Quitar de hoy (con sus series, si las tiene); el aviso permite deshacerlo.
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        label: "Quitar " + root.info.name + " de hoy";
+                        clicked => {
+                            root.remove();
+                        }
+                        IconClose {
+                            color: Theme.muted;
+                            size: 18px;
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.gap;
+            InfoBox {
+                label: root.info.last-label;
+                for line in root.info.last-lines: Mono {
+                    text: line;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            InfoBox {
+                label: "HOY TOCA";
+                border-width: 1px;
+                border-color: root.info.target-met ? Theme.accent : transparent;
+                Mono {
+                    text: (root.info.heavier ? "↑ " : "") + root.info.target;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.accent;
+                    overflow: elide;
+                }
+                if root.info.target-note != "": Label {
+                    text: root.info.target-note;
+                    font-size: 9px;
+                    letter-spacing: 0;
+                    overflow: elide;
+                }
+            }
+        }
+
+        if root.info.sets.length > 0: VerticalLayout {
+            for s[i] in root.info.sets: SetItem {
+                item: s;
+                enter-delay: Math.min(i, 6) * 40ms;
+                last: i == root.info.sets.length - 1;
+                edit => {
+                    if s.planned {
+                        root.adjust-set(s.weight, s.reps);
+                    } else {
+                        root.edit-set(s.id);
+                    }
+                }
+                delete => {
+                    Gym.delete-set(s.id);
+                }
+                confirm => {
+                    Gym.save-set(root.info.id, -1, s.weight, s.reps);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            GhostButton {
+                text: "+ SERIE";
+                text-color: Theme.accent;
+                clicked => {
+                    root.add-set();
+                }
+            }
+        }
+    }
+}
+
+export component HoyPage inherits Flickable {
+    in property <length> bottom-space;
+    callback add-set(int);
+    callback edit-set(int);
+    callback adjust-set(int, int, int);
+    callback show-progress(int);
+    callback save-routine();
+
+    // Dos columnas: en vertical, una debajo de otra; en horizontal (`wide`), lado a lado.
+    in property <bool> wide;
+
+    // Tras añadir ejercicios: baja hasta la última tarjeta. Se espera un instante para que
+    // la tarjeta nueva ya exista y cuente en `content-height`.
+    public function reveal-last() {
+        reveal.running = true;
+    }
+    reveal := Timer {
+        interval: 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.content-y = min(0px, root.height - root.content-height);
+        }
+    }
+
+    property <length> pad: Theme.screen-padding;
+    property <length> top: 18px;
+    property <length> column-width: root.wide ? (root.width - 2 * root.pad - Theme.gap) / 2 : root.width - 2 * root.pad;
+    property <length> tile-size: (root.column-width - 2 * Theme.gap) / 3;
+
+    content-width: root.width;
+    content-height: max(root.height, max(summary.y + summary.height, day.y + day.height) + root.bottom-space);
+
+    // Resumen: héroe y cifras.
+    summary := VerticalLayout {
+        x: root.pad;
+        y: root.top;
+        width: root.column-width;
+        height: self.preferred-height;
+        spacing: Theme.gap;
+        alignment: start;
+
+        // 1. Héroe: ejercicios en los que hoy se supera la última vez (sobrecarga progresiva).
+        Card {
+            radius: Theme.radius-hero;
+            accessible-role: groupbox;
+            accessible-label: "Mejoras hoy " + Gym.improved + " " + Gym.improved-goal + ". " + Gym.improved-chip;
+
+            HorizontalLayout {
+                padding-left: Theme.pad-hero;
+                padding-right: Theme.pad-hero;
+                padding-top: Theme.pad-hero;
+                padding-bottom: 22px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 14px;
+                    alignment: center;
+                    Label {
+                        text: "MEJORAS HOY";
+                    }
+                    VerticalLayout {
+                        spacing: 4px;
+                        DotCounter {
+                            value: Gym.improved;
+                            duration: 900ms;
+                            font-size: 64px;
+                        }
+                        Label {
+                            text: Gym.improved-goal;
+                            font-size: 12px;
+                            letter-spacing: 0;
+                            overflow: elide;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Chip {
+                            text: Gym.improved-chip;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Ring {
+                        progress: Gym.ring-progress;
+                        percent: Gym.ring-percent;
+                        description: Gym.ring-description;
+                    }
+                }
+            }
+        }
+
+        // 2. Tres cifras cuadradas.
+        HorizontalLayout {
+            spacing: Theme.gap;
+            for t[i] in Gym.tiles: TileCard {
+                info: t;
+                index: i;
+                width: root.tile-size;
+                height: root.tile-size;
+            }
+        }
+    }
+
+    // Ejercicios de hoy: debajo del resumen o a su derecha.
+    day := VerticalLayout {
+        x: root.wide ? root.pad + root.column-width + Theme.gap : root.pad;
+        y: root.wide ? root.top : summary.y + summary.height + Theme.gap;
+        width: root.column-width;
+        height: self.preferred-height;
+        spacing: Theme.gap;
+        alignment: start;
+
+        if Gym.session.length == 0: Card {
+            radius: Theme.radius-list;
+            enter-delay: 260ms;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 6px;
+                alignment: center;
+                Sans {
+                    text: "Sin ejercicios hoy";
+                    horizontal-alignment: center;
+                }
+                Label {
+                    text: "PULSA + PARA AÑADIR UNO";
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        for ex[i] in Gym.session: ExerciseItem {
+            info: ex;
+            index: i;
+            add-set => {
+                root.add-set(ex.id);
+            }
+            edit-set(id) => {
+                root.edit-set(id);
+            }
+            adjust-set(w, r) => {
+                root.adjust-set(ex.id, w, r);
+            }
+            show-progress => {
+                root.show-progress(ex.id);
+            }
+            remove => {
+                Gym.remove-exercise(ex.id);
+            }
+        }
+
+        if Gym.session.length > 0: HorizontalLayout {
+            padding-top: 4px;
+            alignment: center;
+            GhostButton {
+                text: "GUARDAR COMO RUTINA";
+                clicked => {
+                    root.save-routine();
+                }
+            }
+        }
+    }
+}

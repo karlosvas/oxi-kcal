@@ -3,7 +3,7 @@
 //! El tema vive en dos sitios:
 //! - `ui/`: tokens, fuentes embebidas y componentes Slint (`@oxide-theme`).
 //! - este crate: utilidades Rust sin dependencias que comparten todas las
-//!   herramientas (formato de cifras y fechas en español).
+//!   herramientas (formato de cifras y fechas en español, pátina y colores de tema).
 //!
 //! Las apps lo usan también como *build-dependency* para localizar los
 //! ficheros `.slint` (ver [`slint_library`]).
@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+pub mod accents;
 pub mod fmt;
 pub mod patina;
 

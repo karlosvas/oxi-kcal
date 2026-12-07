@@ -1,0 +1,799 @@
+// Hojas: elegir ejercicio (lista con buscador y filtro por día, alta de uno nuevo y rutinas
+// guardadas), guardar la sesión como rutina, apuntar o editar una serie y ajustes.
+
+import {
+    Theme, Sheet, Field, Segmented, PrimaryButton, GhostButton, StepButton,
+    Label, Mono, Sans, DotText, FadeIn, IconChevron, IconButton, IconClose, ThemePicker,
+} from "@oxide-theme";
+import { Gym, SetDraft, RoutineRow } from "bridge.slint";
+
+// ───────────────────────── Piezas ─────────────────────────
+
+component ListRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> trailing;
+    in property <bool> last;
+    callback clicked();
+
+    border-radius: 14px;
+    background: touch.pressed ? Theme.nav-active : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.title + ", " + root.subtitle + ", " + root.trailing;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 4px;
+            padding-top: 11px;
+            padding-bottom: 11px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                alignment: center;
+                Sans {
+                    text: root.title;
+                    overflow: elide;
+                }
+                if root.subtitle != "": Label {
+                    text: root.subtitle;
+                    font-size: 10px;
+                    letter-spacing: 0;
+                    overflow: elide;
+                }
+            }
+            Mono {
+                text: root.trailing;
+                font-size: 13px;
+            }
+            VerticalLayout {
+                alignment: center;
+                IconChevron { }
+            }
+        }
+        if !root.last: Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+    }
+}
+
+// Buscador + lista de ejercicios.
+component ExercisePicker inherits VerticalLayout {
+    // La lista está arriba del todo: arrastrar hacia abajo cierra la hoja en vez de hacer scroll.
+    out property <bool> at-top: scroll.content-y >= -1px;
+    in property <bool> can-create;
+    in-out property <string> query;
+    callback picked(int);
+    callback create(string);
+    callback back-pressed();
+
+    spacing: 10px;
+
+    Field {
+        label: "BUSCAR";
+        placeholder: "banca, remo, pierna…";
+        text <=> root.query;
+        input-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
+        edited => {
+            Gym.search(self.text);
+        }
+        accepted => {
+            if Gym.catalog.length > 0 {
+                root.picked(Gym.catalog[0].id);
+            }
+        }
+        back-pressed => {
+            root.back-pressed();
+        }
+    }
+
+    Segmented {
+        label: "Día";
+        options: ["TODOS", "PUSH", "PULL", "LEGS", "CORE"];
+        current <=> Gym.split-filter;
+        changed(i) => {
+            Gym.filter(i);
+        }
+    }
+
+    // Contenedor elástico: el Flickable no cede altura por sí mismo si su contenido es corto.
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 96px;
+        scroll := Flickable {
+            width: 100%;
+            height: 100%;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: scroll.width;
+                for item[i] in Gym.catalog: ListRow {
+                    title: item.name;
+                    subtitle: item.subtitle;
+                    trailing: item.trailing;
+                    last: i == Gym.catalog.length - 1 && !root.can-create;
+                    clicked => {
+                        root.picked(item.id);
+                    }
+                }
+                if Gym.catalog.length == 0: Sans {
+                    height: 64px;
+                    text: "Sin resultados";
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+                if root.can-create: HorizontalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    alignment: center;
+                    GhostButton {
+                        text: root.query == "" ? "CREAR EJERCICIO" : "CREAR «" + root.query + "»";
+                        clicked => {
+                            root.create(root.query);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PartChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    height: Theme.touch-min;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    border-radius: self.height / 2;
+    background: root.selected ? Theme.nav-active : touch.pressed ? Theme.nav-active.darker(0.2) : Theme.chip;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : transparent;
+    animate background, border-color { duration: 160ms; }
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Text {
+        text: root.text;
+        overflow: elide;
+        font-family: Theme.font-mono;
+        font-size: 11px;
+        letter-spacing: self.font-size * Theme.tracking;
+        color: root.selected ? Theme.ink : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Alta de un ejercicio propio.
+component ExerciseForm inherits VerticalLayout {
+    in property <string> prefill-name;
+    callback saved(int);
+    callback cancel();
+    callback back-pressed();
+
+    // Orden de `BodyPart` en Rust.
+    property <[string]> parts: ["PECHO", "ESPALDA", "PIERNAS", "HOMBROS", "BRAZOS", "CORE"];
+    property <int> part: 0;
+    // Día de la rutina; se propone según el grupo (brazos → push) y se puede cambiar.
+    property <[string]> splits: ["PUSH", "PULL", "LEGS", "CORE"];
+    property <[int]> split-of-part: [0, 1, 2, 0, 0, 3];
+    property <int> split: 0;
+    property <int> kind: 0;
+    property <bool> valid: Gym.validate-exercise(name.text, low.text, high.text, increment.text);
+
+    // En pierna se sube de 5 en 5; en el resto, de 2,5 (si no se ha cambiado a mano).
+    function choose-part(p: int) {
+        if p == 2 && increment.text == "2,5" {
+            increment.text = "5";
+        } else if p != 2 && root.part == 2 && increment.text == "5" {
+            increment.text = "2,5";
+        }
+        root.part = p;
+        root.split = root.split-of-part[p];
+    }
+    function save() {
+        root.after-save(Gym.create-exercise(name.text, root.part, root.split, root.kind == 1, low.text, high.text, increment.text));
+    }
+    function after-save(id: int) {
+        if id >= 0 {
+            root.saved(id);
+        }
+    }
+
+    init => {
+        name.text = root.prefill-name;
+        low.text = "8";
+        high.text = "12";
+        increment.text = "2,5";
+        name.focus();
+    }
+
+    spacing: 12px;
+
+    name := Field {
+        label: "NOMBRE";
+        placeholder: "Remo Pendlay";
+        accepted => {
+            name.blur();
+        }
+        back-pressed => {
+            root.back-pressed();
+        }
+    }
+
+    Label {
+        text: "GRUPO MUSCULAR";
+        font-size: 10px;
+    }
+    for row in [0, 1]: HorizontalLayout {
+        spacing: Theme.gap;
+        for col in [0, 1, 2]: PartChip {
+            text: root.parts[row * 3 + col];
+            selected: root.part == row * 3 + col;
+            clicked => {
+                root.choose-part(row * 3 + col);
+            }
+        }
+    }
+
+    Label {
+        text: "DÍA";
+        font-size: 10px;
+    }
+    HorizontalLayout {
+        spacing: Theme.gap;
+        for option[i] in root.splits: PartChip {
+            text: option;
+            selected: root.split == i;
+            clicked => {
+                root.split = i;
+            }
+        }
+    }
+
+    Segmented {
+        label: "Tipo";
+        options: ["CON PESO", "PESO CORPORAL"];
+        current <=> root.kind;
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        low := Field {
+            label: "REPS MÍN";
+            input-type: InputType.number;
+            accepted => {
+                high.focus();
+            }
+            back-pressed => {
+                root.back-pressed();
+            }
+        }
+        high := Field {
+            label: "REPS MÁX";
+            input-type: InputType.number;
+            accepted => {
+                increment.focus();
+            }
+            back-pressed => {
+                root.back-pressed();
+            }
+        }
+        increment := Field {
+            label: "SUBIDA";
+            suffix: "kg";
+            input-type: InputType.decimal;
+            accepted => {
+                if root.valid {
+                    root.save();
+                }
+            }
+            back-pressed => {
+                root.back-pressed();
+            }
+        }
+    }
+
+    PrimaryButton {
+        text: "CREAR EJERCICIO";
+        enabled: root.valid;
+        clicked => {
+            root.save();
+        }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        GhostButton {
+            text: "VOLVER A LA LISTA";
+            clicked => {
+                root.cancel();
+            }
+        }
+    }
+}
+
+// Rutinas guardadas: tocar una añade sus ejercicios a hoy; la «×» la borra.
+component RoutineList inherits VerticalLayout {
+    // La lista está arriba del todo: arrastrar hacia abajo cierra la hoja en vez de hacer scroll.
+    out property <bool> at-top: scroll.content-y >= -1px;
+    callback picked(int);
+
+    Rectangle {
+        vertical-stretch: 1;
+        min-height: 96px;
+        scroll := Flickable {
+            width: 100%;
+            height: 100%;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                x: 0;
+                y: 0;
+                width: scroll.width;
+                if Gym.routines.length == 0: VerticalLayout {
+                    padding-top: 24px;
+                    spacing: 8px;
+                    Sans {
+                        text: "Aún no tienes rutinas";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                    Label {
+                        text: "GUÁRDALAS DESDE HOY: «GUARDAR COMO RUTINA»";
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                    }
+                }
+                for r[i] in Gym.routines: Rectangle {
+                    border-radius: 14px;
+                    background: touch.pressed ? Theme.nav-active : transparent;
+                    animate background { duration: 120ms; }
+                    accessible-role: button;
+                    accessible-label: r.name + ", " + r.summary + ". Añadir a hoy";
+                    accessible-action-default => {
+                        root.picked(r.id);
+                    }
+                    touch := TouchArea {
+                        clicked => {
+                            root.picked(r.id);
+                        }
+                    }
+                    VerticalLayout {
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 10px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                alignment: center;
+                                Sans {
+                                    text: r.name;
+                                    overflow: elide;
+                                }
+                                Label {
+                                    text: r.summary;
+                                    font-size: 10px;
+                                    letter-spacing: 0;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    label: "Borrar rutina " + r.name;
+                                    clicked => {
+                                        Gym.delete-routine(r.id);
+                                    }
+                                    IconClose {
+                                        color: Theme.muted;
+                                        size: 16px;
+                                    }
+                                }
+                            }
+                        }
+                        if i < Gym.routines.length - 1: Rectangle {
+                            height: 1px;
+                            background: Theme.divider;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────── Hojas ─────────────────────────
+
+// Vistas: 0 lista · 1 ejercicio nuevo · 2 rutinas. `mode`: 0 añadir a hoy · 1 ver su progreso.
+export component PickerSheet inherits Sheet {
+    title: root.view == 1 ? "NUEVO EJERCICIO" : root.mode == 0 ? "AÑADIR A HOY" : "VER PROGRESO DE";
+    in-out property <int> mode;
+    callback picked(int);
+    // Se ha cargado una rutina en hoy.
+    callback routine-loaded();
+    // La vista ha cambiado: devolver el foco al ámbito de teclas de la ventana.
+    callback refocus();
+
+    property <int> view: 0;
+    // Pestaña EJERCICIOS (0) / MIS RUTINAS (1), sigue a la vista.
+    property <int> section: 0;
+    property <string> query;
+    property <string> prefill-name;
+
+    fill: root.view != 1;
+    // Con la lista, solo se cierra arrastrando cuando está arriba del todo.
+    property <bool> list-at-top: true;
+    content-at-top: !root.fill || root.list-at-top;
+
+    function go(v: int) {
+        root.refocus();
+        root.view = v;
+        root.section = v == 2 ? 1 : 0;
+    }
+
+    public function reset(m: int) {
+        root.mode = m;
+        root.query = "";
+        Gym.search("");
+        root.go(0);
+    }
+
+    // Atrás de Android: del formulario vuelve a la lista; desde la lista o las rutinas, cierra.
+    public function back() {
+        if root.view == 1 {
+            root.go(0);
+        } else {
+            root.dismiss();
+        }
+    }
+
+    if root.mode == 0 && root.view != 1: Segmented {
+        label: "Sección";
+        options: ["EJERCICIOS", "MIS RUTINAS"];
+        current <=> root.section;
+        changed(i) => {
+            root.go(i == 1 ? 2 : 0);
+        }
+    }
+
+    if root.view == 2: FadeIn {
+        vertical-stretch: 1;
+        RoutineList {
+            init => {
+                root.list-at-top = true;
+            }
+            changed at-top => {
+                root.list-at-top = self.at-top;
+            }
+            picked(id) => {
+                Gym.load-routine(id);
+                root.routine-loaded();
+            }
+        }
+    }
+
+    if root.view == 0: FadeIn {
+        vertical-stretch: 1;
+        ExercisePicker {
+            init => {
+                root.list-at-top = true;
+            }
+            changed at-top => {
+                root.list-at-top = self.at-top;
+            }
+            can-create: root.mode == 0;
+            query <=> root.query;
+            picked(id) => {
+                root.picked(id);
+            }
+            create(q) => {
+                root.prefill-name = q;
+                root.go(1);
+            }
+            back-pressed => {
+                root.back();
+            }
+        }
+    }
+
+    if root.view == 1: FadeIn {
+        vertical-stretch: 0;
+        ExerciseForm {
+            prefill-name: root.prefill-name;
+            saved(id) => {
+                root.picked(id);
+            }
+            cancel => {
+                root.go(0);
+            }
+            back-pressed => {
+                root.back();
+            }
+        }
+    }
+}
+
+// Guardar los ejercicios de hoy, en orden, como rutina con nombre.
+export component RoutineSheet inherits Sheet {
+    title: "GUARDAR COMO RUTINA";
+    in property <int> count;
+    callback saved();
+
+    property <bool> valid: Gym.valid-routine-name(name.text);
+    property <bool> exists: Gym.routine-exists(name.text);
+
+    public function load(suggestion: string) {
+        name.text = suggestion;
+        name.focus();
+        name.select-all();
+    }
+    public function blur() {
+        name.blur();
+    }
+    function save() {
+        if root.valid && Gym.save-routine(name.text) {
+            root.blur();
+            root.saved();
+        }
+    }
+
+    name := Field {
+        label: "NOMBRE";
+        placeholder: "Push v1";
+        accepted => {
+            root.save();
+        }
+        back-pressed => {
+            root.dismiss();
+        }
+    }
+
+    Label {
+        text: root.exists
+            ? "SE ACTUALIZARÁ ESA RUTINA CON LOS " + root.count + " EJERCICIOS DE HOY"
+            : root.count + (root.count == 1 ? " EJERCICIO" : " EJERCICIOS") + " DE HOY, EN ESTE ORDEN";
+        font-size: 10px;
+        overflow: elide;
+    }
+
+    PrimaryButton {
+        text: root.exists ? "ACTUALIZAR RUTINA" : "GUARDAR RUTINA";
+        enabled: root.valid;
+        clicked => {
+            root.save();
+        }
+    }
+}
+
+// Cifra grande con −/+ a los lados (mantener pulsado repite).
+component Stepper inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> minus-label;
+    in property <string> plus-label;
+    callback step(int);
+
+    spacing: 6px;
+    Label {
+        text: root.label;
+        font-size: 10px;
+    }
+    HorizontalLayout {
+        alignment: space-between;
+        VerticalLayout {
+            alignment: center;
+            StepButton {
+                minus: true;
+                label: root.minus-label;
+                step => {
+                    root.step(-1);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            DotText {
+                text: root.value;
+                font-size: 48px;
+                horizontal-alignment: center;
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.label + " " + root.value + " " + root.unit;
+            }
+            Label {
+                text: root.unit;
+                font-size: 10px;
+                horizontal-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            StepButton {
+                minus: false;
+                label: root.plus-label;
+                step => {
+                    root.step(1);
+                }
+            }
+        }
+    }
+}
+
+// Apuntar una serie nueva o editar una de hoy.
+export component SetSheet inherits Sheet {
+    title: root.set-id >= 0 ? "EDITAR SERIE" : "NUEVA SERIE";
+    callback done();
+
+    property <int> exercise-id;
+    property <int> set-id: -1;
+    property <string> name;
+    property <string> hint;
+    property <int> weight;
+    property <int> reps;
+    property <int> step: 25;
+    property <bool> bodyweight;
+
+    public function load(d: SetDraft) {
+        root.exercise-id = d.exercise-id;
+        root.set-id = d.set-id;
+        root.name = d.name;
+        root.hint = d.hint;
+        root.weight = d.weight;
+        root.reps = d.reps;
+        root.step = d.step;
+        root.bodyweight = d.bodyweight;
+    }
+
+    // Décimas de kg → «62,5» / «60».
+    function kg(w: int) -> string {
+        return Math.mod(w, 10) == 0 ? "\{Math.floor(w / 10)}" : "\{Math.floor(w / 10)},\{Math.mod(w, 10)}";
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        Sans {
+            text: root.name;
+            font-size: 18px;
+            overflow: elide;
+        }
+        if root.hint != "": Label {
+            text: root.hint;
+            font-size: 10px;
+            overflow: elide;
+        }
+    }
+
+    Stepper {
+        label: root.bodyweight ? "LASTRE" : "PESO";
+        value: root.kg(root.weight);
+        unit: "KG";
+        minus-label: "Restar " + root.kg(root.step) + " kg";
+        plus-label: "Sumar " + root.kg(root.step) + " kg";
+        step(d) => {
+            root.weight = clamp(root.weight + d * root.step, 0, 5000);
+        }
+    }
+
+    Stepper {
+        label: "REPETICIONES";
+        value: root.reps;
+        unit: "REPS";
+        minus-label: "Una repetición menos";
+        plus-label: "Una repetición más";
+        step(d) => {
+            root.reps = clamp(root.reps + d, 1, 100);
+        }
+    }
+
+    PrimaryButton {
+        text: root.set-id >= 0 ? "GUARDAR CAMBIOS" : "AÑADIR SERIE";
+        clicked => {
+            if Gym.save-set(root.exercise-id, root.set-id, root.weight, root.reps) {
+                root.done();
+            }
+        }
+    }
+
+    if root.set-id >= 0: HorizontalLayout {
+        alignment: center;
+        GhostButton {
+            text: "BORRAR SERIE";
+            text-color: Theme.accent;
+            clicked => {
+                Gym.delete-set(root.set-id);
+                root.done();
+            }
+        }
+    }
+}
+
+// ───────────────────────── Ajustes ─────────────────────────
+
+// Color del tema (acento y pátina) y ejercicios propios.
+export component SettingsSheet inherits Sheet {
+    title: "AJUSTES";
+
+    Label {
+        text: "COLOR DEL TEMA";
+        font-size: 10px;
+    }
+    ThemePicker {
+        options: Gym.themes;
+        current: Gym.theme-index;
+        chosen(i) => {
+            Gym.choose-theme(i);
+        }
+    }
+
+    Label {
+        text: "MIS EJERCICIOS";
+        font-size: 10px;
+    }
+    if Gym.own-exercises.length == 0: Sans {
+        height: 44px;
+        text: "Aún no has creado ninguno";
+        color: Theme.muted;
+    }
+    VerticalLayout {
+        for e[i] in Gym.own-exercises: VerticalLayout {
+            HorizontalLayout {
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    alignment: center;
+                    Sans {
+                        text: e.name;
+                        overflow: elide;
+                    }
+                    Label {
+                        text: e.subtitle;
+                        font-size: 10px;
+                        letter-spacing: 0;
+                        overflow: elide;
+                    }
+                }
+                GhostButton {
+                    text: "BORRAR";
+                    text-color: Theme.accent;
+                    clicked => {
+                        Gym.hide-exercise(e.id);
+                    }
+                }
+            }
+            if i < Gym.own-exercises.length - 1: Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+    }
+}

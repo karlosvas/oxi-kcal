@@ -1,18 +1,23 @@
 //! oxide::kcal — calorías y peso, en local.
 
 pub mod audio;
+pub mod camera;
 pub mod catalog;
 pub mod dictation;
+pub mod energy;
 pub mod model;
+pub mod products;
 pub mod speech;
 pub mod stats;
 pub mod store;
 
 mod app;
+mod calculator;
 mod demo;
 mod pantry;
 mod platform;
 mod recorder;
+mod scan;
 mod ui;
 mod voice;
 

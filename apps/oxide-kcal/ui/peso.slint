@@ -1,6 +1,7 @@
 // Pantalla Peso con el sistema Bento: peso actual, registro de hoy, gráfica, estadísticas e historial.
 
 import { Theme, Motion, Card, Chip, Label, Mono, DotText, DotValue, Sans, Segmented, StepButton, PrimaryButton } from "@oxide-theme";
+import { CalcCard } from "calc.slint";
 
 export struct WeightRow {
     date: string,
@@ -221,6 +222,8 @@ export component PesoPage inherits Flickable {
     // Estadísticas e historial
     in property <[StatInfo]> stats;
     in property <[WeightRow]> history;
+    callback edit-profile();
+    callback edit-phase();
 
     // Dos columnas: en vertical, una debajo de otra; en horizontal (`wide`), lado a lado.
     in property <bool> wide;
@@ -231,7 +234,7 @@ export component PesoPage inherits Flickable {
     property <length> half: (root.column-width - Theme.gap) / 2;
 
     content-width: root.width;
-    content-height: max(root.height, max(today.y + today.height, trend.y + trend.height) + root.bottom-space);
+    content-height: max(root.height, max(calc.y + calc.height, trend.y + trend.height) + root.bottom-space);
 
     // Hoy: peso actual y registro.
     today := VerticalLayout {
@@ -331,6 +334,19 @@ export component PesoPage inherits Flickable {
                     }
                 }
             }
+        }
+    }
+
+    calc := CalcCard {
+        x: root.pad;
+        y: root.wide ? today.y + today.height + Theme.gap : trend.y + trend.height + Theme.gap;
+        width: root.column-width;
+        enter-delay: root.wide ? 140ms : 320ms;
+        edit-profile => {
+            root.edit-profile();
+        }
+        edit-phase => {
+            root.edit-phase();
         }
     }
 

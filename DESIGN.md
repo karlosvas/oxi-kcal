@@ -55,6 +55,7 @@ Aún no está rediseñada en Bento: aplicar el mismo sistema (tarjetas `card`, r
 - Estadísticas del rango: mín, máx, media, tendencia semanal.
 - «Registrar hoy»: botones − y + de 0,1 kg, y «Guardar peso» (reemplaza el registro de hoy; muestra «Registrado» si no hay cambios).
 - Historial de los últimos 5 registros con variación respecto al día anterior.
+- Calculadora (tarjeta al final; en horizontal, bajo «Registrar hoy»): mantenimiento estimado en Doto y cinco opciones (déficit agresivo/suave, mantenimiento, superávit suave/agresivo) con kcal, kg/semana y macros; una marcada como «RECOMENDADO» según la fase y sus semanas. Solo sugiere: no cambia los objetivos. Hojas «TUS DATOS» y «FASE».
 
 ## Accesibilidad
 

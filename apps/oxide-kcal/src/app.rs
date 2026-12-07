@@ -5,9 +5,12 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use chrono::{Datelike, Local, NaiveDate, Timelike};
+use oxide_theme::accents::{self, THEMES};
 use oxide_theme::fmt;
-use oxide_theme::patina::{self, Shape};
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use oxide_theme::patina::{self, Palette, Shape};
+use slint::{
+    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel,
+};
 
 use crate::catalog::{CatalogItem, Recipe, RecipeItem, entry_basis, with_quantity};
 use crate::model::{
@@ -19,6 +22,9 @@ use crate::store::Store;
 use crate::ui::*;
 
 const TOAST_DURATION: Duration = Duration::from_secs(6);
+
+/// Color de tema de oxide::kcal mientras no se elija otro en Ajustes.
+const DEFAULT_THEME: &str = "rust";
 
 pub(crate) struct State {
     pub store: Store,
@@ -38,6 +44,8 @@ pub(crate) struct State {
     pub recipe_draft: Vec<RecipeItem>,
     /// Dictado por voz: grabación, transcripción y confirmación.
     pub voice: crate::voice::VoiceState,
+    /// Escáner de códigos de barras: cámara y búsqueda en Open Food Facts.
+    pub scan: crate::scan::ScanState,
 }
 
 pub fn today() -> NaiveDate {
@@ -47,7 +55,11 @@ pub fn today() -> NaiveDate {
 /// Crea la ventana, conecta callbacks y entra en el bucle de eventos.
 pub fn run(store: Store) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    install_patina(&ui);
+    let theme = store.theme().unwrap_or_else(|e| {
+        log::error!("no se pudo leer el tema: {e}");
+        None
+    });
+    apply_theme(&ui, accents::index_of(theme.as_deref(), DEFAULT_THEME));
 
     let state = Rc::new(RefCell::new(State {
         store,
@@ -61,13 +73,16 @@ pub fn run(store: Store) -> Result<(), slint::PlatformError> {
         query: String::new(),
         recipe_draft: Vec::new(),
         voice: crate::voice::VoiceState::new(),
+        scan: crate::scan::ScanState::new(),
     }));
     crate::pantry::reload(&mut state.borrow_mut());
 
     bind_today(&ui, &state);
     bind_weight(&ui, &state);
     crate::pantry::bind(&ui, &state);
+    crate::calculator::bind(&ui, &state);
     crate::voice::bind(&ui, &state);
+    crate::scan::bind(&ui, &state);
     refresh_all(&ui, &state.borrow());
 
     // Cambio de día con la app abierta (o al volver de segundo plano).
@@ -121,10 +136,20 @@ fn start_motion_after_first_frame(ui: &AppWindow) {
     }
 }
 
+/// Acento y pátina del tema elegido; la lista de colores para Ajustes.
+fn apply_theme(ui: &AppWindow, index: usize) {
+    let t = &THEMES[index.min(THEMES.len() - 1)];
+    let rgb = |[r, g, b]: [u8; 3]| Color::from_rgb_u8(r, g, b);
+    ui.global::<Theme>().set_accent(rgb(t.accent));
+    install_patina(ui, t.palette);
+    ui.set_theme_index(index as i32);
+    ui.set_themes(model(THEMES.iter().map(|t| ThemeOption { name: t.name.into(), color: rgb(t.accent) }).collect()));
+}
+
 /// Texturas de óxido para el «+» y los botones principales.
-fn install_patina(ui: &AppWindow) {
+fn install_patina(ui: &AppWindow, palette: Palette) {
     let image = |w, h, shape, seed| {
-        let t = patina::generate(w, h, shape, seed);
+        let t = patina::generate_with(w, h, shape, seed, palette);
         Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&t.rgba, t.width, t.height))
     };
     let p = ui.global::<Patina>();
@@ -256,6 +281,19 @@ fn bind_today(ui: &AppWindow, state: &Rc<RefCell<State>>) {
     });
 
     ui.on_validate_goals(|k, p, c, f| Goals::parse(&k, &p, &c, &f).is_some());
+
+    ui.on_choose_theme({
+        let ui = ui.as_weak();
+        let state = state.clone();
+        move |i| {
+            let Some(ui) = ui.upgrade() else { return };
+            let index = usize::try_from(i).unwrap_or(0).min(THEMES.len() - 1);
+            apply_theme(&ui, index);
+            if let Err(e) = state.borrow().store.set_theme(THEMES[index].key) {
+                log::error!("no se pudo guardar el tema: {e}");
+            }
+        }
+    });
 
     ui.on_save_goals({
         let ui = ui.as_weak();
@@ -663,6 +701,8 @@ fn refresh_weight(ui: &AppWindow, st: &State) {
         })
         .collect();
     ui.set_history(model(rows));
+
+    crate::calculator::refresh_with(ui, st, &weights);
 }
 
 pub(crate) fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {

@@ -250,14 +250,20 @@ pub(crate) fn bind(ui: &AppWindow, state: &Rc<RefCell<State>>) {
         NewCatalogItem::parse(&name, unit, &kcal, &p, &c, &f, &portion).is_ok()
     });
 
-    pantry.on_save_item(with_state!(|ui, st, edit_id, name, unit, kcal, p, c, f, portion| {
+    pantry.on_save_item(with_state!(|ui, st, edit_id, name, unit, kcal, p, c, f, portion, code| {
         let Ok(item) = NewCatalogItem::parse(&name, unit, &kcal, &p, &c, &f, &portion) else {
             return -1;
         };
         let result = if edit_id >= 0 {
             st.store.update_catalog_item(i64::from(edit_id), &item).map(|()| i64::from(edit_id))
         } else {
-            st.store.add_catalog_item(&item)
+            // Si sale del escáner, el próximo escaneo de ese código va directo a este alimento.
+            st.store.add_catalog_item(&item).and_then(|id| {
+                if !code.is_empty() {
+                    st.store.set_barcode_item(&code, id)?;
+                }
+                Ok(id)
+            })
         };
         match result {
             Ok(id) => {

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barra con discos: los interiores en acento azul, la barra en tinta. Cabe en la zona segura (66 dp). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M27,54 H81"
+        android:strokeColor="#EDE9E6"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39,39 V69 M69,39 V69"
+        android:strokeColor="#6FA3E8"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M30,45 V63 M78,45 V63"
+        android:strokeColor="#6FA3E8"
+        android:strokeWidth="6"
+        android:strokeLineCap="round" />
+</vector>

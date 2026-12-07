@@ -1,0 +1,152 @@
+// Puente con Rust: lo que muestran Hoy, Progreso y las hojas, y las acciones sobre la base de datos.
+
+import { ThemeOption } from "@oxide-theme";
+
+export struct TileInfo {
+    label: string,
+    value: int,
+    caption: string,
+}
+
+// Serie de hoy. `planned`: prevista (sin apuntar, `id` −1) con lo que toca, para confirmarla
+// tal cual o ajustarla; hay tantas como series tuvo la última sesión.
+export struct SetRow {
+    id: int,
+    index: int,
+    text: string,
+    detail: string,
+    record: bool,
+    planned: bool,
+    weight: int,
+    reps: int,
+}
+
+export struct ExerciseCard {
+    id: int,
+    name: string,
+    meta: string,
+    last-label: string,
+    last-lines: [string],
+    target: string,
+    target-note: string,
+    heavier: bool,
+    // Hoy ya hay una serie que cumple lo que toca.
+    target-met: bool,
+    sets: [SetRow],
+}
+
+// Serie que se abre en la hoja: nueva (`set-id` −1) o una de hoy para editarla.
+export struct SetDraft {
+    exercise-id: int,
+    set-id: int,
+    name: string,
+    hint: string,
+    weight: int,
+    reps: int,
+    step: int,
+    bodyweight: bool,
+}
+
+export struct ExerciseRow {
+    id: int,
+    name: string,
+    subtitle: string,
+    trailing: string,
+}
+
+export struct RoutineRow {
+    id: int,
+    name: string,
+    summary: string,
+}
+
+export struct StatInfo {
+    label: string,
+    value: string,
+    unit: string,
+}
+
+export struct SessionRow {
+    date: string,
+    text: string,
+    trailing: string,
+}
+
+export struct ChartPoint {
+    x: float,
+    y: float,
+}
+
+export global Gym {
+    // ── Hoy ──
+    // Héroe: ejercicios que mejoran a la última vez, de cuántos comparables.
+    in property <int> improved;
+    in property <string> improved-goal;
+    in property <string> improved-chip;
+    in property <float> ring-progress;
+    in property <int> ring-percent;
+    in property <string> ring-description;
+    in property <[TileInfo]> tiles;
+    in property <[ExerciseCard]> session;
+    callback add-exercise(int);
+    callback remove-exercise(int);
+    callback new-set(int) -> SetDraft;
+    // Serie prevista para ajustarla antes de apuntarla: ejercicio, peso, reps.
+    callback planned-set(int, int, int) -> SetDraft;
+    callback edit-set(int) -> SetDraft;
+    // Pesos en décimas de kg. `set-id` −1 = serie nueva.
+    callback save-set(int, int, int, int) -> bool;
+    callback delete-set(int);
+
+    // ── Lista de ejercicios ──
+    in property <[ExerciseRow]> catalog;
+    callback search(string);
+    // Filtro por día: 0 todos · 1 push · 2 pull · 3 legs · 4 core.
+    in-out property <int> split-filter;
+    callback filter(int);
+    pure callback validate-exercise(string, string, string, string) -> bool;
+    // Nombre, grupo, día (0 push…3 core), peso corporal, reps mín., reps máx., subida (kg).
+    // Devuelve el id o −1.
+    callback create-exercise(string, int, int, bool, string, string, string) -> int;
+
+    // ── Rutinas ──
+    in property <[RoutineRow]> routines;
+    // Nombre propuesto al guardar: el de la última rutina cargada hoy (para actualizarla).
+    in property <string> routine-suggestion;
+    callback load-routine(int);
+    callback delete-routine(int);
+    pure callback valid-routine-name(string) -> bool;
+    pure callback routine-exists(string) -> bool;
+    callback save-routine(string) -> bool;
+
+    // ── Ajustes ──
+    in property <[ThemeOption]> themes;
+    in property <int> theme-index;
+    callback choose-theme(int);
+    // Ejercicios creados por el usuario (visibles); borrar los oculta.
+    in property <[ExerciseRow]> own-exercises;
+    callback hide-exercise(int);
+
+    // ── Progreso ──
+    callback show-progress(int);
+    in property <bool> has-exercise;
+    in property <string> exercise-name;
+    in property <string> exercise-meta;
+    in property <[string]> metrics;
+    in-out property <int> metric-index;
+    in-out property <int> range-index;
+    callback metric-changed(int);
+    callback range-changed(int);
+    in property <bool> chart-ready;
+    in property <string> chart-commands;
+    in property <[ChartPoint]> chart-points;
+    in property <string> chart-max;
+    in property <string> chart-mid;
+    in property <string> chart-min;
+    in property <string> chart-start;
+    in property <string> chart-end;
+    in property <string> chart-empty;
+    in property <string> chart-description;
+    in property <[StatInfo]> stats;
+    in property <[SessionRow]> sessions;
+}

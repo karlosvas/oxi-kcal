@@ -1,11 +1,15 @@
-// Hoja inferior de objetivos diarios.
+// Hoja de ajustes: objetivos diarios y color del tema.
 
-import { Theme, Sheet, Field, PrimaryButton } from "@oxide-theme";
+import { Theme, Sheet, Field, PrimaryButton, Label, ThemeOption, ThemePicker } from "@oxide-theme";
 
 export component GoalsSheet inherits Sheet {
-    title: "OBJETIVOS DIARIOS";
+    title: "AJUSTES";
+    in property <[ThemeOption]> themes;
+    in property <int> theme-index;
     pure callback validate(string, string, string, string) -> bool;
     callback submit(string, string, string, string) -> bool;
+    // El color se aplica y se guarda al momento (no depende de «Guardar»).
+    callback choose-theme(int);
 
     property <bool> valid: root.validate(kcal.text, protein.text, carbs.text, fat.text);
 
@@ -25,6 +29,11 @@ export component GoalsSheet inherits Sheet {
         if root.valid && root.submit(kcal.text, protein.text, carbs.text, fat.text) {
             root.blur();
         }
+    }
+
+    Label {
+        text: "OBJETIVOS DIARIOS";
+        font-size: 10px;
     }
 
     kcal := Field {
@@ -85,6 +94,19 @@ export component GoalsSheet inherits Sheet {
         enabled: root.valid;
         clicked => {
             root.try-submit();
+        }
+    }
+
+    Label {
+        text: "COLOR DEL TEMA";
+        font-size: 10px;
+    }
+
+    ThemePicker {
+        options: root.themes;
+        current: root.theme-index;
+        chosen(i) => {
+            root.choose-theme(i);
         }
     }
 }

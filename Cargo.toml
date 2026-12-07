@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oxide-theme", "apps/oxide-kcal"]
+members = ["crates/oxide-theme", "apps/oxide-kcal", "apps/oxide-forge"]
 
 [workspace.package]
 edition = "2024"

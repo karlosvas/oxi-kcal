@@ -1,5 +1,6 @@
-//! Lo que depende del sistema para el dictado: permiso de micrófono, vibración y
-//! dónde está el modelo de voz. En Android va por JNI; en escritorio es trivial.
+//! Lo que depende del sistema para el dictado y el escáner: permisos de micrófono
+//! y cámara, vibración y dónde está el modelo de voz. En Android va por JNI; en
+//! escritorio es trivial.
 
 /// Vibraciones cortas del sistema (respetan los ajustes de vibración táctil).
 #[derive(Clone, Copy, Debug)]
@@ -64,10 +65,11 @@ mod android {
     }
 
     const RECORD_AUDIO: &str = "android.permission.RECORD_AUDIO";
+    const CAMERA: &str = "android.permission.CAMERA";
 
-    pub fn has_mic_permission() -> bool {
+    fn has_permission(name: &str) -> bool {
         with_activity(|env, activity| {
-            let permission = JString::from_str(env, RECORD_AUDIO)?;
+            let permission = JString::from_str(env, name)?;
             let granted = env
                 .call_method(
                     activity,
@@ -81,19 +83,35 @@ mod android {
         .unwrap_or(false)
     }
 
-    /// Muestra el diálogo del sistema para permitir el micrófono.
-    pub fn request_mic_permission() {
+    /// Muestra el diálogo del sistema para conceder un permiso.
+    fn request_permission(name: &str, code: i32) {
         with_activity(|env, activity| {
-            let permission = JString::from_str(env, RECORD_AUDIO)?;
+            let permission = JString::from_str(env, name)?;
             let list = JObjectArray::<JString>::new(env, 1, &permission)?;
             env.call_method(
                 activity,
                 jni_str!("requestPermissions"),
                 jni_sig!("([Ljava/lang/String;I)V"),
-                &[JValue::Object(&list), JValue::Int(1)],
+                &[JValue::Object(&list), JValue::Int(code)],
             )?;
             Ok(())
         });
+    }
+
+    pub fn has_mic_permission() -> bool {
+        has_permission(RECORD_AUDIO)
+    }
+
+    pub fn request_mic_permission() {
+        request_permission(RECORD_AUDIO, 1);
+    }
+
+    pub fn has_camera_permission() -> bool {
+        has_permission(CAMERA)
+    }
+
+    pub fn request_camera_permission() {
+        request_permission(CAMERA, 2);
     }
 
     pub fn haptic(kind: Haptic) {
@@ -177,6 +195,12 @@ mod desktop {
     }
 
     pub fn request_mic_permission() {}
+
+    pub fn has_camera_permission() -> bool {
+        true
+    }
+
+    pub fn request_camera_permission() {}
 
     pub fn haptic(_kind: Haptic) {}
 

@@ -1111,3 +1111,87 @@ export component Toast inherits Rectangle {
         }
     }
 }
+
+// ───────────────────────── Color del tema ─────────────────────────
+
+// Una opción de color (nombre y acento) para `ThemePicker`.
+export struct ThemeOption {
+    name: string,
+    color: color,
+}
+
+component Swatch inherits Rectangle {
+    in property <ThemeOption> option;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 72px;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    border-radius: 20px;
+    background: touch.pressed ? Theme.nav-active : Theme.chip;
+    border-width: 2px;
+    border-color: root.selected ? root.option.color : transparent;
+    animate background, border-color { duration: 160ms; }
+    accessible-role: radio-button;
+    accessible-label: "Color " + root.option.name;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: root.option.color;
+            }
+        }
+        Text {
+            text: root.option.name;
+            // Con «…» el texto no impone ancho mínimo: las tres muestras quedan iguales.
+            overflow: elide;
+            font-family: Theme.font-mono;
+            font-size: 10px;
+            letter-spacing: self.font-size * Theme.tracking;
+            color: root.selected ? Theme.ink : Theme.muted;
+            horizontal-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Rejilla de colores de tema, tres por fila (`oxide_theme::accents::THEMES`).
+export component ThemePicker inherits VerticalLayout {
+    in property <[ThemeOption]> options;
+    in property <int> current;
+    callback chosen(int);
+
+    spacing: Theme.gap;
+    accessible-role: groupbox;
+    accessible-label: "Color del tema";
+
+    for row in Math.ceil(root.options.length / 3): HorizontalLayout {
+        spacing: Theme.gap;
+        for col in 3: Swatch {
+            property <int> index: row * 3 + col;
+            visible: self.index < root.options.length;
+            option: self.visible ? root.options[self.index] : { name: "", color: transparent };
+            selected: root.current == self.index;
+            clicked => {
+                if self.visible {
+                    root.chosen(self.index);
+                }
+            }
+        }
+    }
+}

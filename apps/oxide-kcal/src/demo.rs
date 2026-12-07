@@ -3,6 +3,7 @@
 use chrono::{Duration, NaiveDate};
 
 use crate::catalog::RecipeItem;
+use crate::energy::{Activity, Phase, PhaseKind, Profile, Sex};
 use crate::model::{Amount, Meal, NewFood, Unit};
 use crate::store::{Result, Store};
 
@@ -55,5 +56,14 @@ pub fn seed(store: &Store, today: NaiveDate) -> Result<()> {
         let kg = 72.4 + back as f32 * 0.035 + jitter;
         store.upsert_weight(today - Duration::days(back), kg)?;
     }
+
+    store.set_profile(&Profile {
+        sex: Sex::Male,
+        birth_year: 1996,
+        height_cm: 178.0,
+        body_fat_pct: Some(16.0),
+        activity: Activity::Moderate,
+    })?;
+    store.set_phase(&Phase { kind: PhaseKind::Cut, start: today - Duration::days(10) })?;
     Ok(())
 }

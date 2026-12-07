@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::catalog::{Builtin, CatalogItem, NewCatalogItem, Recipe, RecipeItem};
+use crate::energy::{Activity, Phase, PhaseKind, Profile, Sex};
 use crate::model::{Amount, FoodEntry, Goals, Meal, NewFood, Unit, WeightEntry};
 
 pub type Result<T> = rusqlite::Result<T>;
@@ -428,12 +429,97 @@ impl Store {
         tx.commit()
     }
 
-    fn setting_u32(&self, key: &str) -> Result<Option<u32>> {
-        let v: Option<String> = self
-            .conn
+    fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.conn
             .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?;
-        Ok(v.and_then(|s| s.parse().ok()))
+            .optional()
+    }
+
+    fn setting_u32(&self, key: &str) -> Result<Option<u32>> {
+        Ok(self.setting(key)?.and_then(|s| s.parse().ok()))
+    }
+
+    fn set_settings(&self, values: &[(&str, Option<String>)]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (key, value) in values {
+            match value {
+                Some(v) => tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, v],
+                )?,
+                None => tx.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+            };
+        }
+        tx.commit()
+    }
+
+
+    pub fn profile(&self) -> Result<Option<Profile>> {
+        let int = |key| -> Result<Option<i32>> { Ok(self.setting(key)?.and_then(|s| s.parse().ok())) };
+        let real = |key| -> Result<Option<f32>> { Ok(self.setting(key)?.and_then(|s| s.parse().ok())) };
+        let (Some(sex), Some(birth_year), Some(height_cm), Some(activity)) = (
+            int("profile.sex")?.and_then(Sex::from_index),
+            int("profile.birth_year")?,
+            real("profile.height_cm")?,
+            int("profile.activity")?.and_then(Activity::from_index),
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(Profile {
+            sex,
+            birth_year,
+            height_cm,
+            body_fat_pct: real("profile.body_fat")?,
+            activity,
+        }))
+    }
+
+    pub fn set_profile(&self, p: &Profile) -> Result<()> {
+        self.set_settings(&[
+            ("profile.sex", Some(p.sex.index().to_string())),
+            ("profile.birth_year", Some(p.birth_year.to_string())),
+            ("profile.height_cm", Some(tenth(p.height_cm).to_string())),
+            ("profile.body_fat", p.body_fat_pct.map(|b| tenth(b).to_string())),
+            ("profile.activity", Some(p.activity.index().to_string())),
+        ])
+    }
+
+    pub fn phase(&self) -> Result<Option<Phase>> {
+        let kind = self.setting("phase.kind")?.and_then(|s| s.parse().ok()).and_then(PhaseKind::from_index);
+        let start = self
+            .setting("phase.start")?
+            .and_then(|s| NaiveDate::parse_from_str(&s, DATE_FMT).ok());
+        Ok(kind.zip(start).map(|(kind, start)| Phase { kind, start }))
+    }
+
+    pub fn set_phase(&self, p: &Phase) -> Result<()> {
+        self.set_settings(&[
+            ("phase.kind", Some(p.kind.index().to_string())),
+            ("phase.start", Some(p.start.format(DATE_FMT).to_string())),
+        ])
+    }
+
+    // ───────────── Color del tema ─────────────
+
+    /// Clave de `oxide_theme::accents::THEMES` elegida en Ajustes (`None` = la de serie).
+    pub fn theme(&self) -> Result<Option<String>> {
+        self.setting(oxide_theme::accents::SETTING_KEY)
+    }
+
+    pub fn set_theme(&self, key: &str) -> Result<()> {
+        self.set_settings(&[(oxide_theme::accents::SETTING_KEY, Some(key.to_string()))])
+    }
+
+    // ───────────── Códigos de barras ─────────────
+
+    /// Alimento de la lista que se creó al escanear `code`.
+    pub fn barcode_item(&self, code: &str) -> Result<Option<i64>> {
+        Ok(self.setting(&format!("barcode.{code}"))?.and_then(|s| s.parse().ok()))
+    }
+
+    pub fn set_barcode_item(&self, code: &str, id: i64) -> Result<()> {
+        self.set_settings(&[(&format!("barcode.{code}"), Some(id.to_string()))])
     }
 
     // ───────────── Peso ─────────────
@@ -446,6 +532,17 @@ impl Store {
             params![date.format(DATE_FMT).to_string(), tenth(kg)],
         )?;
         Ok(())
+    }
+
+    pub fn daily_kcal(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<(NaiveDate, u32)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT day, SUM(kcal) FROM food WHERE day BETWEEN ?1 AND ?2 GROUP BY day ORDER BY day",
+        )?;
+        let rows = stmt.query_map(
+            [from.format(DATE_FMT).to_string(), to.format(DATE_FMT).to_string()],
+            |r| Ok((parse_day(r, 0)?, r.get(1)?)),
+        )?;
+        rows.collect()
     }
 
     /// Todos los registros en orden cronológico.
@@ -592,6 +689,42 @@ mod tests {
     }
 
     #[test]
+    fn theme_persists() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.theme().unwrap(), None);
+        s.set_theme("verdigris").unwrap();
+        s.set_theme("brass").unwrap();
+        assert_eq!(s.theme().unwrap().as_deref(), Some("brass"));
+    }
+
+    #[test]
+    fn profile_and_phase_persist() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.profile().unwrap(), None);
+        assert_eq!(s.phase().unwrap(), None);
+        let mut p = Profile::parse(0, "1996", "181,5", "14,2", 3, 2026).unwrap();
+        s.set_profile(&p).unwrap();
+        assert_eq!(s.profile().unwrap(), Some(p));
+        p.body_fat_pct = None;
+        s.set_profile(&p).unwrap();
+        assert_eq!(s.profile().unwrap(), Some(p));
+        let phase = Phase { kind: PhaseKind::Cut, start: day(3) };
+        s.set_phase(&phase).unwrap();
+        assert_eq!(s.phase().unwrap(), Some(phase));
+    }
+
+    #[test]
+    fn daily_kcal_sums_per_day() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_food(day(15), &food("A", 500, Meal::Lunch)).unwrap();
+        s.add_food(day(16), &food("B", 300, Meal::Lunch)).unwrap();
+        s.add_food(day(16), &food("C", 200, Meal::Dinner)).unwrap();
+        s.add_food(day(18), &food("D", 900, Meal::Dinner)).unwrap();
+        assert_eq!(s.daily_kcal(day(16), day(17)).unwrap(), vec![(day(16), 500)]);
+        assert_eq!(s.daily_kcal(day(1), day(31)).unwrap().len(), 3);
+    }
+
+    #[test]
     fn weight_is_one_per_day() {
         let s = Store::open_in_memory().unwrap();
         s.upsert_weight(day(16), 72.8).unwrap();
@@ -677,6 +810,15 @@ mod tests {
         assert_eq!(s.catalog().unwrap().len(), BUILTIN.len());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn barcodes_point_to_items() {
+        let s = Store::open_in_memory().unwrap();
+        assert_eq!(s.barcode_item("8480000160164").unwrap(), None);
+        s.set_barcode_item("8480000160164", 7).unwrap();
+        s.set_barcode_item("8480000160164", 9).unwrap();
+        assert_eq!(s.barcode_item("8480000160164").unwrap(), Some(9));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # oxide::kcal
 
 Registro de calorías y peso para el Nothing Phone 3, escrito en Rust. Forma parte de la suite personal `oxide::*`.
-Tiene dos secciones, **Hoy** y **Peso**, con el diseño Bento de `DESIGN.md`. Los alimentos se pueden apuntar **hablando**: el dictado funciona en el propio teléfono con Whisper. Los datos se guardan solo en el teléfono, en SQLite: sin cuenta ni red.
+Tiene dos secciones, **Hoy** y **Peso**, con el diseño Bento de `DESIGN.md`. Los alimentos se pueden apuntar **hablando**: el dictado funciona en el propio teléfono con Whisper. Los productos envasados se pueden **escanear** por su código de barras (valores de Open Food Facts). Los datos se guardan solo en el teléfono, en SQLite y sin cuenta; la app solo se conecta a internet al escanear.
 
 ## Instalar en el teléfono
 
@@ -39,6 +39,7 @@ tools/apk.sh
   - **COMUNES:** lista de unos 120 alimentos básicos en crudo, con buscador. No distingue tildes ni mayúsculas y admite varias palabras: «platano», «pollo pech». Los que más usas suben arriba. Tocas uno, escribes la cantidad (si no escribes nada, se usa la ración sugerida) y ves las kcal y macros al momento. Eliges la comida y pulsas AÑADIR. Desde ahí también puedes **EDITAR** los valores del alimento o quitarlo de la lista.
   - **RECETAS:** conjuntos que comes a menudo (p. ej. «Desayuno habitual»: café + 3 huevos). Al abrir una ves el total; **AÑADIR TODO** mete cada alimento como entrada propia. Se crean con **NUEVA RECETA** (nombre + alimentos de la lista con su cantidad) y se pueden editar o borrar.
   - **NUEVO:** añade a la lista algo que no esté, como una barrita proteica. Los valores van por 100 g, por 100 ml o por unidad, con una ración habitual. Después de guardarlo pasas directamente a añadirlo.
+  - **Escáner** (botón del código de barras junto al buscador de COMUNES y junto al nombre en NUEVO): apunta la cámara al código de un producto envasado (EAN-13, EAN-8, UPC). Lo busca en [Open Food Facts](https://world.openfoodfacts.org) y rellena *NUEVO* con el nombre (y la marca), kcal y macros por 100 g, o por 100 ml si es una bebida, y la ración del envase si la trae. Revisas, **GUARDAR EN LA LISTA** y a la cantidad. La segunda vez que escaneas ese producto va directo a la cantidad. Si no está en Open Food Facts, no tiene valores o no hay conexión, se abre *NUEVO* vacío para rellenarlo a mano. La primera vez pide permiso para la cámara.
 - **POR COMIDA:** debajo de las macros, una tabla con las kcal, la proteína, los hidratos y la grasa de cada comida del día, y qué parte de las kcal del día es cada una (barra y %). La cifra más alta de cada columna sale en rojo, para ver de un vistazo qué comida carga más cada cosa.
 - **Tocar una fila** del día la despliega con sus macros y:
   - **La comida** (DESAYUNO · COMIDA · CENA · SNACK): tocar otra la mueve allí; por ejemplo, de la comida a la cena.
@@ -52,6 +53,12 @@ tools/apk.sh
 - **− / +** cambian el peso de 0,1 en 0,1 kg; si los mantienes pulsados, se repite.
 - **Guardar peso** reemplaza el registro de hoy. Si el valor no ha cambiado, el botón muestra «Registrado».
 - Puedes elegir el rango de la gráfica (7, 30 o 60 días). También verás mínimo, máximo, media y tendencia semanal (regresión lineal), y el historial de los últimos 5 registros.
+- **Calculadora** (al final de Peso): con **CONFIGURAR** metes sexo, año de nacimiento, altura, % de grasa (opcional) y actividad (1–5). Te muestra tu **mantenimiento** y cinco opciones con kcal, ritmo semanal y macros: déficit agresivo, déficit suave, mantenimiento, superávit suave y superávit agresivo. Son solo sugerencias: no tocan tus objetivos.
+  - Con el % de grasa calcula a partir de tu masa magra (Katch-McArdle), así que cuenta el músculo. Sin él usa Mifflin-St Jeor (peso, altura y edad).
+  - El peso que usa es la media de tu última semana de registros.
+  - **EMPEZAR / CAMBIAR** marca la fase (mantener, déficit o superávit) y el día en que empezaste. Con eso se marca una opción como **RECOMENDADO**: en déficit, la agresiva las 4 primeras semanas (la suave si ya estás muy definido), luego la suave y, a partir de 12 semanas, un descanso en mantenimiento. En superávit, la suave.
+  - En déficit descuenta poco a poco una adaptación metabólica (hasta un 5 % a las 12 semanas).
+  - Si apuntas la comida y te pesas con constancia, ajusta el gasto a lo que de verdad gastas, a partir de lo comido y de la tendencia del peso en los últimos 28 días. Las dos primeras semanas de cada fase no cuentan, porque son sobre todo glucógeno y agua.
 
 **En horizontal** la app gira con el teléfono (si no tienes bloqueada la rotación): Hoy y Peso pasan a dos columnas, la barra se convierte en un carril vertical a la derecha y las hojas se centran; con el teclado abierto, su contenido se desplaza.
 
@@ -80,12 +87,15 @@ apps/oxide-kcal/        La app
   src/speech.rs           Whisper (whisper.cpp vía whisper-rs): voz → texto
   src/audio.rs            remuestreo a 16 kHz, recorte de silencios, nivel, lectura de WAV
   src/recorder.rs         micrófono: AAudio en Android, pw-record/arecord en escritorio
-  src/platform.rs         permiso de micrófono y vibración (JNI) y carga del modelo
+  src/platform.rs         permisos de micrófono y cámara, vibración (JNI) y carga del modelo
   src/voice.rs            conexión del dictado con la UI: grabar, transcribir, confirmar
-  ui/                     pantallas Hoy y Peso, hojas «Añadir alimento», «Cantidad» y objetivos, y voz
+  src/camera.rs           cámara (Camera2 del NDK) y lectura de códigos de barras (rxing)
+  src/products.rs         consulta a Open Food Facts por código de barras
+  src/scan.rs             conexión del escáner con la UI: vista previa, búsqueda, formulario
+  ui/                     pantallas Hoy y Peso, hojas «Añadir alimento», «Cantidad» y objetivos, voz (voice.slint) y escáner (scan.slint)
   assets/whisper/         modelo de voz (lo descarga tools/whisper-model.sh)
   android/res/            tema negro de borde a borde e icono adaptativo
-tools/apk.sh            compila el release, lo copia a dist/ y lo instala
+tools/apk.sh            compila el release, lo copia a dist/ y lo instala (`tools/apk.sh forge` para oxide::forge)
 tools/whisper-model.sh  descarga el modelo de voz (Whisper small q8_0) y comprueba su SHA-256
 ```
 
