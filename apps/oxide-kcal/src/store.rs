@@ -81,6 +81,9 @@ const MIGRATIONS: &[&str] = &[
         quantity   REAL    NOT NULL,
         PRIMARY KEY (recipe_id, position)
     );",
+    // v3: alimento de la lista del que sale cada entrada, para recalcularla al cambiar la
+    // cantidad. Sin clave foránea: los alimentos de la lista se ocultan, nunca se borran.
+    "ALTER TABLE food ADD COLUMN catalog_id INTEGER;",
 ];
 
 pub struct Store {
@@ -123,8 +126,9 @@ impl Store {
 
     pub fn add_food(&self, date: NaiveDate, food: &NewFood) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO food (day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO food
+                (day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit, catalog_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 date.format(DATE_FMT).to_string(),
                 food.meal.index(),
@@ -134,7 +138,8 @@ impl Store {
                 tenth(food.carbs_g),
                 tenth(food.fat_g),
                 food.amount.map(|a| tenth(a.quantity)),
-                food.amount.map(|a| a.unit.index())
+                food.amount.map(|a| a.unit.index()),
+                food.catalog_id
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -152,7 +157,7 @@ impl Store {
     /// Entradas de un día, agrupadas por comida y en orden de registro.
     pub fn foods_on(&self, date: NaiveDate) -> Result<Vec<FoodEntry>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit
+            "SELECT id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit, catalog_id
              FROM food WHERE day = ?1 ORDER BY meal, id",
         )?;
         let rows = stmt.query_map([date.format(DATE_FMT).to_string()], food_from_row)?;
@@ -162,7 +167,8 @@ impl Store {
     pub fn food(&self, id: i64) -> Result<Option<FoodEntry>> {
         self.conn
             .query_row(
-                "SELECT id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit
+                "SELECT id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit,
+                        catalog_id
                  FROM food WHERE id = ?1",
                 [id],
                 food_from_row,
@@ -179,12 +185,36 @@ impl Store {
         Ok(entry)
     }
 
-    /// Vuelve a insertar una entrada borrada con su id original.
+    /// Cambia la comida, la cantidad, las kcal y los macros de una entrada (por su id).
+    /// Devuelve cómo estaba, para poder deshacer; `None` si ya no existe.
+    pub fn update_food(&self, e: &FoodEntry) -> Result<Option<FoodEntry>> {
+        let before = self.food(e.id)?;
+        if before.is_some() {
+            self.conn.execute(
+                "UPDATE food SET meal = ?2, kcal = ?3, protein_g = ?4, carbs_g = ?5, fat_g = ?6,
+                        quantity = ?7, unit = ?8
+                 WHERE id = ?1",
+                params![
+                    e.id,
+                    e.meal.index(),
+                    e.kcal,
+                    tenth(e.protein_g),
+                    tenth(e.carbs_g),
+                    tenth(e.fat_g),
+                    e.amount.map(|a| tenth(a.quantity)),
+                    e.amount.map(|a| a.unit.index())
+                ],
+            )?;
+        }
+        Ok(before)
+    }
+
+    /// Vuelve a dejar una entrada como estaba (borrada o cambiada), con su id original.
     pub fn restore_food(&self, e: &FoodEntry) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO food
-                (id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                (id, day, meal, name, kcal, protein_g, carbs_g, fat_g, quantity, unit, catalog_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 e.id,
                 e.date.format(DATE_FMT).to_string(),
@@ -195,7 +225,8 @@ impl Store {
                 tenth(e.carbs_g),
                 tenth(e.fat_g),
                 e.amount.map(|a| tenth(a.quantity)),
-                e.amount.map(|a| a.unit.index())
+                e.amount.map(|a| a.unit.index()),
+                e.catalog_id
             ],
         )?;
         Ok(())
@@ -456,6 +487,7 @@ fn food_from_row(r: &Row<'_>) -> Result<FoodEntry> {
             (Some(q), Some(unit)) => Some(Amount { quantity: q as f32, unit }),
             _ => None,
         },
+        catalog_id: r.get(10)?,
     })
 }
 
@@ -477,6 +509,7 @@ mod tests {
             carbs_g: 2.0,
             fat_g: 0.5,
             amount: None,
+            catalog_id: None,
         }
     }
 
@@ -517,6 +550,36 @@ mod tests {
         // AUTOINCREMENT: un id borrado no se reutiliza.
         let next = s.add_food(day(17), &food("Pollo", 297, Meal::Lunch)).unwrap();
         assert!(next > id);
+    }
+
+    #[test]
+    fn update_moves_and_rescales_then_restore_undoes() {
+        let s = Store::open_in_memory().unwrap();
+        let mut f = food("Arroz", 195, Meal::Lunch);
+        f.amount = Some(Amount { quantity: 150.0, unit: Unit::Gram });
+        f.catalog_id = Some(42);
+        s.add_food(day(17), &f).unwrap();
+        s.add_food(day(17), &food("Tostada", 320, Meal::Breakfast)).unwrap();
+        let original = s.foods_on(day(17)).unwrap().pop().unwrap();
+        assert_eq!((original.name.as_str(), original.catalog_id), ("Arroz", Some(42)));
+
+        let changed = FoodEntry {
+            meal: Meal::Dinner,
+            kcal: 260,
+            protein_g: 5.3,
+            amount: Some(Amount { quantity: 200.0, unit: Unit::Gram }),
+            ..original.clone()
+        };
+        assert_eq!(s.update_food(&changed).unwrap(), Some(original.clone()));
+        let now = s.food(original.id).unwrap().unwrap();
+        assert_eq!(now, changed);
+        // Sigue siendo el mismo día y el mismo alimento; ahora va después de la tostada.
+        let names: Vec<_> = s.foods_on(day(17)).unwrap().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["Tostada", "Arroz"]);
+
+        s.restore_food(&original).unwrap();
+        assert_eq!(s.food(original.id).unwrap(), Some(original.clone()));
+        assert_eq!(s.update_food(&FoodEntry { id: 999, ..original }).unwrap(), None);
     }
 
     #[test]
@@ -610,6 +673,7 @@ mod tests {
         let s = Store::open(&path).unwrap();
         let foods = s.foods_on(day(17)).unwrap();
         assert_eq!((foods[0].name.as_str(), foods[0].kcal, foods[0].amount), ("Pan", 250, None));
+        assert_eq!(foods[0].catalog_id, None);
         assert_eq!(s.catalog().unwrap().len(), BUILTIN.len());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();

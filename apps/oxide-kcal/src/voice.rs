@@ -15,7 +15,7 @@ use crate::app::{State, notify, refresh_today};
 use crate::audio::{self, SAMPLE_RATE};
 use crate::catalog::find;
 use crate::dictation::{self, Mention};
-use crate::model::{Amount, Meal, Unit};
+use crate::model::{Amount, Meal, step_quantity};
 use crate::pantry::{self, macros_text, short_name};
 use crate::platform::{self, Haptic};
 use crate::recorder::{MAX_DURATION, Recording, StartError};
@@ -190,7 +190,7 @@ fn press(ui: &AppWindow, state: &Rc<RefCell<State>>) -> bool {
             for i in 0..WAVE_LEN {
                 st.voice.wave.set_row_data(i, 0.0);
             }
-            st.last_deleted = None;
+            st.undo = None;
             ui.set_toast_shown(false);
             voice.set_elapsed("0:00".into());
             voice.set_level(0.0);
@@ -410,7 +410,7 @@ fn accept(ui: &AppWindow, state: &Rc<RefCell<State>>) {
                 if let Some(s) = &mut st.voice.session {
                     s.added.push(short_name(&item.name).to_string());
                 }
-                st.last_deleted = None;
+                st.undo = None;
                 pantry::reload(st);
                 refresh_today(ui, st);
                 pantry::refresh_catalog(ui, st);
@@ -451,20 +451,8 @@ fn adjust(ui: &AppWindow, st: &mut State, direction: i32) {
     let Some(s) = &mut st.voice.session else { return };
     let Some(Mention::Food { catalog_id, quantity, .. }) = s.mentions.get_mut(s.index) else { return };
     let Some(unit) = find(catalog, *catalog_id).map(|c| c.unit) else { return };
-    *quantity = stepped(*quantity, unit, direction);
+    *quantity = step_quantity(*quantity, unit, direction);
     show_card(ui, st);
-}
-
-fn stepped(quantity: f32, unit: Unit, direction: i32) -> f32 {
-    let step = match unit {
-        Unit::Piece if quantity < 1.0 || (quantity <= 1.0 && direction < 0) => 0.5,
-        Unit::Piece => 1.0,
-        _ if quantity < 20.0 => 5.0,
-        _ if quantity < 100.0 => 10.0,
-        _ if quantity < 400.0 => 25.0,
-        _ => 50.0,
-    };
-    (((quantity / step).round() + direction as f32) * step).max(step)
 }
 
 /// Cambia la comida de esta tarjeta y de las siguientes que iban a la misma.
@@ -510,23 +498,4 @@ fn watch_permission(ui: &AppWindow, state: &Rc<RefCell<State>>, st: &State) {
             state.borrow().voice.permission_watch.stop();
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn steps_are_round() {
-        assert_eq!(stepped(200.0, Unit::Milliliter, 1), 225.0);
-        assert_eq!(stepped(200.0, Unit::Milliliter, -1), 175.0);
-        assert_eq!(stepped(80.0, Unit::Gram, 1), 90.0);
-        assert_eq!(stepped(15.0, Unit::Gram, -1), 10.0);
-        assert_eq!(stepped(5.0, Unit::Gram, -1), 5.0);
-        assert_eq!(stepped(4.0, Unit::Piece, 1), 5.0);
-        assert_eq!(stepped(1.0, Unit::Piece, -1), 0.5);
-        assert_eq!(stepped(0.5, Unit::Piece, -1), 0.5);
-        assert_eq!(stepped(0.5, Unit::Piece, 1), 1.0);
-        assert_eq!(stepped(450.0, Unit::Gram, 1), 500.0);
-    }
 }

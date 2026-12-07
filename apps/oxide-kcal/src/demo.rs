@@ -3,20 +3,28 @@
 use chrono::{Duration, NaiveDate};
 
 use crate::catalog::RecipeItem;
-use crate::model::{Meal, NewFood};
+use crate::model::{Amount, Meal, NewFood, Unit};
 use crate::store::{Result, Store};
 
 pub fn seed(store: &Store, today: NaiveDate) -> Result<()> {
     let foods = [
-        ("Tostada con aguacate", Meal::Breakfast, 320, 9.0, 33.0, 17.0),
-        ("Café con leche", Meal::Breakfast, 110, 6.0, 9.0, 5.0),
-        ("Pechuga de pollo", Meal::Lunch, 297, 55.0, 0.0, 6.5),
-        ("Arroz basmati", Meal::Lunch, 195, 4.0, 43.0, 0.5),
-        ("Yogur griego con nueces", Meal::Snack, 200, 15.0, 5.0, 9.0),
+        ("Tostada con aguacate", Meal::Breakfast, 320, 9.0, 33.0, 17.0, 1.0, Unit::Piece),
+        ("Café con leche", Meal::Breakfast, 110, 6.0, 9.0, 5.0, 250.0, Unit::Milliliter),
+        ("Pechuga de pollo", Meal::Lunch, 297, 55.0, 0.0, 6.5, 180.0, Unit::Gram),
+        ("Arroz basmati", Meal::Lunch, 195, 4.0, 43.0, 0.5, 150.0, Unit::Gram),
+        ("Yogur griego con nueces", Meal::Snack, 200, 15.0, 5.0, 9.0, 1.0, Unit::Piece),
     ];
-    for (name, meal, kcal, p, c, f) in foods {
-        let food =
-            NewFood { meal, name: name.into(), kcal, protein_g: p, carbs_g: c, fat_g: f, amount: None };
+    for (name, meal, kcal, p, c, f, quantity, unit) in foods {
+        let food = NewFood {
+            meal,
+            name: name.into(),
+            kcal,
+            protein_g: p,
+            carbs_g: c,
+            fat_g: f,
+            amount: Some(Amount { quantity, unit }),
+            catalog_id: None,
+        };
         store.add_food(today, &food)?;
     }
 

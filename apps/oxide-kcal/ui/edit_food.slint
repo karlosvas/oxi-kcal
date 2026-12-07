@@ -1,0 +1,139 @@
+// Hoja «Cantidad»: cambia cuánto se apuntó de un alimento del día y recalcula kcal y macros.
+
+import { Theme, Sheet, Field, PrimaryButton, StepButton, Label, Sans, DotValue } from "@oxide-theme";
+import { Pantry, SelectedItem, PortionInfo } from "add_food.slint";
+
+export struct EditFood {
+    id: int,
+    name: string,
+    // Cómo está apuntado ahora: «COMIDA · 150 g · 233 kcal».
+    subtitle: string,
+    // Cantidad actual tal como se escribe («150», «1,5»).
+    quantity: string,
+    // Valores por 100 g / 100 ml / unidad, para el cálculo al vuelo.
+    item: SelectedItem,
+}
+
+export component EditFoodSheet inherits Sheet {
+    title: "CANTIDAD";
+    in property <EditFood> food;
+    callback submit(int, string) -> bool;
+
+    // Vacío = la cantidad actual (se ve como placeholder): basta con escribir para cambiarla.
+    property <string> quantity: qty.text == "" ? root.food.quantity : qty.text;
+    property <PortionInfo> info: Pantry.portion(root.food.item, root.quantity);
+
+    public function load() {
+        qty.text = "";
+    }
+    public function blur() {
+        qty.blur();
+    }
+    function nudge(direction: int) {
+        qty.text = Pantry.step(root.food.item.unit, root.quantity, direction);
+    }
+    function try-submit() {
+        if root.info.valid && root.submit(root.food.id, root.quantity) {
+            root.blur();
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.chip;
+        border-radius: Theme.radius-field;
+        VerticalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            spacing: 4px;
+            Sans {
+                text: root.food.name;
+                font-size: 17px;
+                wrap: word-wrap;
+            }
+            Label {
+                text: root.food.subtitle;
+                font-size: 10px;
+                letter-spacing: 0;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.gap;
+        VerticalLayout {
+            alignment: center;
+            StepButton {
+                label: "Menos";
+                minus: true;
+                step => {
+                    root.nudge(-1);
+                }
+            }
+        }
+        qty := Field {
+            horizontal-stretch: 1;
+            label: "CANTIDAD";
+            placeholder: root.food.quantity;
+            placeholder-color: Theme.muted;
+            suffix: root.food.item.symbol;
+            input-type: InputType.decimal;
+            accepted => {
+                root.try-submit();
+            }
+            back-pressed => {
+                root.dismiss();
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            StepButton {
+                label: "Más";
+                step => {
+                    root.nudge(1);
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 0;
+        background: Theme.chip;
+        border-radius: Theme.radius-field;
+        HorizontalLayout {
+            padding: 14px;
+            padding-left: 16px;
+            spacing: 14px;
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Label {
+                    text: "ENERGÍA";
+                    font-size: 10px;
+                }
+                DotValue {
+                    value: root.info.valid ? root.info.kcal : "—";
+                    unit: "kcal";
+                    size: 26px;
+                }
+            }
+            Label {
+                horizontal-stretch: 1;
+                text: root.info.valid ? root.info.macros : "ESCRIBE UNA CANTIDAD";
+                font-size: 10px;
+                letter-spacing: 0;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    PrimaryButton {
+        text: "GUARDAR";
+        enabled: root.info.valid;
+        clicked => {
+            root.try-submit();
+        }
+    }
+}

@@ -9,10 +9,10 @@ use oxide_theme::fmt;
 use oxide_theme::patina::{self, Shape};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
-use crate::catalog::{CatalogItem, Recipe, RecipeItem};
+use crate::catalog::{CatalogItem, Recipe, RecipeItem, entry_basis, with_quantity};
 use crate::model::{
-    DEFAULT_WEIGHT_TENTHS, DayTotals, FoodEntry, Goals, MAX_WEIGHT_TENTHS, MIN_WEIGHT_TENTHS, Meal,
-    WeightEntry, quantity_text, ratio, tenths_to_kg,
+    Amount, DEFAULT_WEIGHT_TENTHS, DayTotals, FoodEntry, Goals, MAX_WEIGHT_TENTHS, MIN_WEIGHT_TENTHS,
+    Meal, WeightEntry, parse_quantity, quantity_text, ratio, tenths_to_kg,
 };
 use crate::stats;
 use crate::store::Store;
@@ -23,8 +23,8 @@ const TOAST_DURATION: Duration = Duration::from_secs(6);
 pub(crate) struct State {
     pub store: Store,
     pub today: NaiveDate,
-    /// Última entrada borrada, disponible para «Deshacer» mientras se ve el aviso.
-    pub last_deleted: Option<FoodEntry>,
+    /// Cómo estaba la última entrada borrada o cambiada, para «Deshacer» mientras se ve el aviso.
+    pub undo: Option<FoodEntry>,
     /// Peso en edición (décimas). `None` = se deriva del último registro.
     pub weight_draft: Option<i32>,
     pub range: usize,
@@ -52,7 +52,7 @@ pub fn run(store: Store) -> Result<(), slint::PlatformError> {
     let state = Rc::new(RefCell::new(State {
         store,
         today: today(),
-        last_deleted: None,
+        undo: None,
         weight_draft: None,
         range: 0,
         toast_timer: Timer::default(),
@@ -82,7 +82,7 @@ pub fn run(store: Store) -> Result<(), slint::PlatformError> {
             if now != st.today {
                 st.today = now;
                 st.weight_draft = None;
-                st.last_deleted = None;
+                st.undo = None;
                 ui.set_toast_shown(false);
                 refresh_all(&ui, &st);
             }
@@ -157,16 +157,84 @@ fn bind_today(ui: &AppWindow, state: &Rc<RefCell<State>>) {
             let mut st = state.borrow_mut();
             match st.store.delete_food(i64::from(id)) {
                 Ok(Some(entry)) => {
-                    ui.set_toast_text(format!("«{}» borrado", entry.name).into());
-                    ui.set_toast_action("DESHACER".into());
-                    ui.set_toast_shown(true);
-                    st.last_deleted = Some(entry);
-                    schedule_toast_hide(&ui, &state, &st.toast_timer);
+                    let text = format!("«{}» borrado", entry.name);
+                    offer_undo(&ui, &state, &mut st, entry, &text);
                     refresh_today(&ui, &st);
                 }
                 Ok(None) => refresh_today(&ui, &st),
                 Err(e) => log::error!("no se pudo borrar {id}: {e}"),
             }
+        }
+    });
+
+    // Pasar una entrada a otra comida (p. ej. de COMIDA a CENA).
+    ui.on_move_food({
+        let ui = ui.as_weak();
+        let state = state.clone();
+        move |id, meal| {
+            let (Some(ui), Some(meal)) = (ui.upgrade(), Meal::from_index(meal)) else { return };
+            let mut st = state.borrow_mut();
+            let Some(entry) = load_food(&st, id) else {
+                refresh_today(&ui, &st);
+                return;
+            };
+            if entry.meal != meal {
+                let moved = FoodEntry { meal, ..entry };
+                save_change(&ui, &state, &mut st, &moved, &format!("«{}» → {}", moved.name, meal.label()));
+            }
+            refresh_today(&ui, &st);
+        }
+    });
+
+    // Hoja «Cantidad»: la entrada con los valores por 100 g / 100 ml / unidad.
+    ui.on_prepare_edit({
+        let ui = ui.as_weak();
+        let state = state.clone();
+        move |id| {
+            let Some(ui) = ui.upgrade() else { return false };
+            let st = state.borrow();
+            let Some(entry) = load_food(&st, id) else { return false };
+            let (Some(amount), Some(basis)) = (entry.amount, entry_basis(&entry, &st.catalog)) else {
+                return false;
+            };
+            ui.set_editing(EditFood {
+                id,
+                name: entry.name.as_str().into(),
+                subtitle: format!(
+                    "{} · {} · {} kcal",
+                    entry.meal.label(),
+                    amount.label(),
+                    fmt::thousands(i64::from(entry.kcal))
+                )
+                .into(),
+                quantity: quantity_text(amount.quantity).into(),
+                item: crate::pantry::selected_item(&basis),
+            });
+            true
+        }
+    });
+
+    ui.on_update_food({
+        let ui = ui.as_weak();
+        let state = state.clone();
+        move |id, quantity| {
+            let Some(ui) = ui.upgrade() else { return false };
+            // Con una décima, como se guarda, para que kcal y cantidad cuadren.
+            let Some(q) = parse_quantity(&quantity).map(|q| (q * 10.0).round() / 10.0).filter(|q| *q > 0.0)
+            else {
+                return false;
+            };
+            let mut st = state.borrow_mut();
+            let Some(entry) = load_food(&st, id) else { return false };
+            let Some(basis) = entry_basis(&entry, &st.catalog) else { return false };
+            if entry.amount.is_some_and(|a| (a.quantity - q).abs() < 0.05) {
+                return true;
+            }
+            let updated = with_quantity(&entry, &basis, q);
+            let amount = Amount { quantity: q, unit: basis.unit }.label();
+            let saved = save_change(&ui, &state, &mut st, &updated, &format!("«{}» → {amount}", updated.name));
+            refresh_today(&ui, &st);
+            saved
         }
     });
 
@@ -178,9 +246,9 @@ fn bind_today(ui: &AppWindow, state: &Rc<RefCell<State>>) {
             let mut st = state.borrow_mut();
             ui.set_toast_shown(false);
             st.toast_timer.stop();
-            if let Some(entry) = st.last_deleted.take() {
+            if let Some(entry) = st.undo.take() {
                 if let Err(e) = st.store.restore_food(&entry) {
-                    log::error!("no se pudo deshacer el borrado: {e}");
+                    log::error!("no se pudo deshacer: {e}");
                 }
                 refresh_today(&ui, &st);
             }
@@ -210,9 +278,46 @@ fn bind_today(ui: &AppWindow, state: &Rc<RefCell<State>>) {
     });
 }
 
+fn load_food(st: &State, id: i32) -> Option<FoodEntry> {
+    st.store.food(i64::from(id)).unwrap_or_else(|e| {
+        log::error!("no se pudo leer la entrada {id}: {e}");
+        None
+    })
+}
+
+/// Guarda una entrada cambiada y ofrece deshacerlo. `false` si no se pudo.
+fn save_change(
+    ui: &AppWindow,
+    state: &Rc<RefCell<State>>,
+    st: &mut State,
+    changed: &FoodEntry,
+    text: &str,
+) -> bool {
+    match st.store.update_food(changed) {
+        Ok(Some(before)) => {
+            offer_undo(ui, state, st, before, text);
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            log::error!("no se pudo cambiar la entrada {}: {e}", changed.id);
+            false
+        }
+    }
+}
+
+/// Aviso con «DESHACER», que deja la entrada como estaba en `before`.
+fn offer_undo(ui: &AppWindow, state: &Rc<RefCell<State>>, st: &mut State, before: FoodEntry, text: &str) {
+    ui.set_toast_text(text.into());
+    ui.set_toast_action("DESHACER".into());
+    ui.set_toast_shown(true);
+    st.undo = Some(before);
+    schedule_toast_hide(ui, state, &st.toast_timer);
+}
+
 /// Aviso informativo (sin acción) durante unos segundos.
 pub(crate) fn notify(ui: &AppWindow, state: &Rc<RefCell<State>>, st: &mut State, text: &str) {
-    st.last_deleted = None;
+    st.undo = None;
     ui.set_toast_text(text.into());
     ui.set_toast_action(SharedString::new());
     ui.set_toast_shown(true);
@@ -227,7 +332,7 @@ fn schedule_toast_hide(ui: &AppWindow, state: &Rc<RefCell<State>>, timer: &Timer
             ui.set_toast_shown(false);
         }
         if let Some(state) = state.upgrade() {
-            state.borrow_mut().last_deleted = None;
+            state.borrow_mut().undo = None;
         }
     });
 }
@@ -250,6 +355,7 @@ pub(crate) fn refresh_today(ui: &AppWindow, st: &State) {
     ui.set_ring_percent(v.ring_percent);
     ui.set_ring_description(v.ring_description.into());
     ui.set_macros(model(v.macros));
+    ui.set_meals(model(v.meals));
     ui.set_foods(model(foods.iter().map(food_row).collect()));
 
     ui.set_goal_kcal(goals.kcal.to_string().into());
@@ -268,6 +374,7 @@ struct TodayView {
     ring_percent: i32,
     ring_description: String,
     macros: Vec<MacroInfo>,
+    meals: Vec<MealRow>,
 }
 
 impl TodayView {
@@ -299,8 +406,60 @@ impl TodayView {
                 macro_info("CARB", t.carbs_g, goals.carbs_g),
                 macro_info("GRASA", t.fat_g, goals.fat_g),
             ],
+            meals: meal_rows(foods),
         }
     }
+}
+
+/// Reparto por comida: lo que suma cada una y su parte de las kcal del día. Con dos
+/// comidas o más se marca la mayor de cada columna (por la cifra que se ve, redondeada).
+fn meal_rows(foods: &[FoodEntry]) -> Vec<MealRow> {
+    let by_meal = DayTotals::by_meal(foods);
+    let day_kcal: u32 = by_meal.iter().map(|(_, t)| t.kcal).sum();
+    fn whole(v: f32) -> i64 {
+        v.round() as i64
+    }
+    let compare = by_meal.len() > 1;
+    let top = |get: fn(&DayTotals) -> i64| {
+        let max = by_meal.iter().map(|(_, t)| get(t)).max().unwrap_or(0);
+        move |t: &DayTotals| compare && max > 0 && get(t) == max
+    };
+    let (top_kcal, top_protein, top_carbs, top_fat) = (
+        top(|t| i64::from(t.kcal)),
+        top(|t| whole(t.protein_g)),
+        top(|t| whole(t.carbs_g)),
+        top(|t| whole(t.fat_g)),
+    );
+    let g = |v: f32| fmt::thousands(whole(v));
+    by_meal
+        .iter()
+        .map(|(meal, t)| {
+            let share = ratio(f64::from(t.kcal), f64::from(day_kcal));
+            let pct = (share * 100.0).round() as i64;
+            MealRow {
+                label: meal.label().into(),
+                kcal: fmt::thousands(i64::from(t.kcal)).into(),
+                protein: g(t.protein_g).into(),
+                carbs: g(t.carbs_g).into(),
+                fat: g(t.fat_g).into(),
+                share: share as f32,
+                percent: format!("{pct}%").into(),
+                top_kcal: top_kcal(t),
+                top_protein: top_protein(t),
+                top_carbs: top_carbs(t),
+                top_fat: top_fat(t),
+                description: format!(
+                    "{}: {} kcal, {pct}% del día. Proteína {} g, hidratos {} g, grasa {} g",
+                    meal.label(),
+                    fmt::thousands(i64::from(t.kcal)),
+                    g(t.protein_g),
+                    g(t.carbs_g),
+                    g(t.fat_g)
+                )
+                .into(),
+            }
+        })
+        .collect()
 }
 
 /// Gramos con un decimal solo si hace falta: `12`, `30,5`.
@@ -317,6 +476,7 @@ fn food_row(e: &FoodEntry) -> FoodRow {
         id: i32::try_from(e.id).unwrap_or(i32::MAX),
         name: e.name.as_str().into(),
         meal: meal.into(),
+        meal_index: e.meal.index(),
         kcal: fmt::thousands(i64::from(e.kcal)).into(),
         detail: format!(
             "P {} · C {} · G {} g",
@@ -325,6 +485,7 @@ fn food_row(e: &FoodEntry) -> FoodRow {
             grams(e.fat_g)
         )
         .into(),
+        editable: e.amount.is_some(),
     }
 }
 
@@ -523,6 +684,7 @@ mod tests {
             carbs_g: c,
             fat_g: f,
             amount: None,
+            catalog_id: None,
         }
     }
 
@@ -556,11 +718,43 @@ mod tests {
     }
 
     #[test]
+    fn meal_rows_compare_meals() {
+        let mut breakfast = entry(400, 30.0, 40.0, 12.4);
+        let mut dinner = entry(600, 29.6, 20.0, 12.0);
+        let mut snack = entry(0, 0.0, 0.0, 0.0);
+        dinner.meal = Meal::Dinner;
+        snack.meal = Meal::Snack;
+        breakfast.id = 2;
+        let rows = meal_rows(&[dinner, breakfast, snack]);
+        let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, ["DESAYUNO", "CENA", "SNACK"]);
+        let (b, d, s) = (&rows[0], &rows[1], &rows[2]);
+        assert_eq!((b.kcal.as_str(), b.percent.as_str()), ("400", "40%"));
+        assert!((d.share - 0.6).abs() < 0.001);
+        assert!(!b.top_kcal && d.top_kcal);
+        // 30 y 29,6 se ven como 30: empatan y se marcan las dos; con la grasa igual (12).
+        assert!(b.top_protein && d.top_protein);
+        assert!(b.top_fat && d.top_fat);
+        assert!(b.top_carbs && !d.top_carbs);
+        assert!(!s.top_kcal && !s.top_protein);
+        assert_eq!(s.percent, "0%");
+        assert_eq!(d.description, "CENA: 600 kcal, 60% del día. Proteína 30 g, hidratos 20 g, grasa 12 g");
+
+        // Una sola comida: nada que comparar, nada marcado.
+        let one = meal_rows(&[entry(300, 10.0, 10.0, 10.0)]);
+        assert_eq!((one.len(), one[0].top_kcal, one[0].share), (1, false, 1.0));
+        assert!(meal_rows(&[]).is_empty());
+    }
+
+    #[test]
     fn food_row_shows_amount() {
         let mut e = entry(115, 8.0, 11.8, 4.0);
         e.amount = Some(crate::model::Amount { quantity: 250.0, unit: crate::model::Unit::Milliliter });
         let row = food_row(&e);
         assert_eq!(row.meal, "DESAYUNO · 250 ml");
         assert_eq!(row.detail, "P 8 · C 11,8 · G 4 g");
+        assert_eq!((row.meal_index, row.editable), (0, true));
+        e.amount = None;
+        assert!(!food_row(&e).editable);
     }
 }

@@ -39,7 +39,13 @@ tools/apk.sh
   - **COMUNES:** lista de unos 120 alimentos básicos en crudo, con buscador. No distingue tildes ni mayúsculas y admite varias palabras: «platano», «pollo pech». Los que más usas suben arriba. Tocas uno, escribes la cantidad (si no escribes nada, se usa la ración sugerida) y ves las kcal y macros al momento. Eliges la comida y pulsas AÑADIR. Desde ahí también puedes **EDITAR** los valores del alimento o quitarlo de la lista.
   - **RECETAS:** conjuntos que comes a menudo (p. ej. «Desayuno habitual»: café + 3 huevos). Al abrir una ves el total; **AÑADIR TODO** mete cada alimento como entrada propia. Se crean con **NUEVA RECETA** (nombre + alimentos de la lista con su cantidad) y se pueden editar o borrar.
   - **NUEVO:** añade a la lista algo que no esté, como una barrita proteica. Los valores van por 100 g, por 100 ml o por unidad, con una ración habitual. Después de guardarlo pasas directamente a añadirlo.
-- **Tocar una fila** del día la despliega con sus macros y el botón **BORRAR**. Después de borrar tienes 6 s para pulsar **DESHACER**.
+- **POR COMIDA:** debajo de las macros, una tabla con las kcal, la proteína, los hidratos y la grasa de cada comida del día, y qué parte de las kcal del día es cada una (barra y %). La cifra más alta de cada columna sale en rojo, para ver de un vistazo qué comida carga más cada cosa.
+- **Tocar una fila** del día la despliega con sus macros y:
+  - **La comida** (DESAYUNO · COMIDA · CENA · SNACK): tocar otra la mueve allí; por ejemplo, de la comida a la cena.
+  - **CANTIDAD:** abre una hoja para cambiar cuánto tomaste (escribiéndolo o con **− / +**), con las kcal y macros recalculados al momento. Se recalcula con los valores de tu lista, así que ir y volver de una cantidad no acumula redondeos; si editaste ese alimento de la lista después de apuntarlo, se respeta lo que ya estaba apuntado.
+  - **BORRAR.**
+
+  Después de borrar, mover o cambiar la cantidad tienes 6 s para pulsar **DESHACER**.
 - **Tocar la tarjeta de kcal** (o el icono de controles de la cabecera) abre los **objetivos diarios**.
 
 **Peso**
@@ -76,7 +82,7 @@ apps/oxide-kcal/        La app
   src/recorder.rs         micrófono: AAudio en Android, pw-record/arecord en escritorio
   src/platform.rs         permiso de micrófono y vibración (JNI) y carga del modelo
   src/voice.rs            conexión del dictado con la UI: grabar, transcribir, confirmar
-  ui/                     pantallas Hoy y Peso, hoja «Añadir alimento», objetivos y voz (voice.slint)
+  ui/                     pantallas Hoy y Peso, hojas «Añadir alimento», «Cantidad» y objetivos, y voz
   assets/whisper/         modelo de voz (lo descarga tools/whisper-model.sh)
   android/res/            tema negro de borde a borde e icono adaptativo
 tools/apk.sh            compila el release, lo copia a dist/ y lo instala
@@ -106,13 +112,13 @@ Para añadir otra herramienta de la suite basta con crear `apps/oxide-xxx` con `
   - Se probaron *base* y *small* con frases sintetizadas: *base* falla más («yogur rigo», «cacotes»). En el Nothing Phone 2a, *small* q8_0 tarda 1,3–1,7 s por frase y q5_1 tarda 2,6–3 s: con q8_0 rinden las instrucciones *dotprod*/*i8mm* (ver `GGML_CPU_ARM_ARCH` en `.cargo/config.toml`).
   - La pista de Whisper es corta (una frase de ejemplo y tus alimentos propios o más usados): cada palabra de pista hace más lenta la transcripción.
   - El modelo va sin comprimir dentro del APK y se carga en segundo plano al abrir la app, así que el primer dictado no espera.
-- **Persistencia: SQLite** con `rusqlite` (`bundled`), en `files/kcal.sqlite3` dentro del directorio privado de la app. Es transaccional, usa `PRAGMA user_version` para las migraciones y AUTOINCREMENT, de modo que «deshacer» restaura la entrada con su id original.
+- **Persistencia: SQLite** con `rusqlite` (`bundled`), en `files/kcal.sqlite3` dentro del directorio privado de la app. Es transaccional, usa `PRAGMA user_version` para las migraciones y AUTOINCREMENT, de modo que «deshacer» restaura la entrada con su id original. Cada entrada guarda de qué alimento de la lista sale (migración v3), para recalcularla al cambiar la cantidad.
 
 ## Desarrollo
 
 ```sh
 tools/whisper-model.sh                 # una vez: descarga el modelo de voz (~265 MB) a apps/oxide-kcal/assets/
-cargo test --workspace                 # 66 tests: dominio, lista, recetas, dictado, audio, migraciones, pátina
+cargo test --workspace                 # 71 tests: dominio, lista, recetas, dictado, audio, migraciones, pátina
 cargo run -p oxide-kcal -- --demo      # versión de escritorio con datos de ejemplo en memoria
 ```
 

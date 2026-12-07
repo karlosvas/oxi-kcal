@@ -71,6 +71,8 @@ export global Pantry {
     callback search(string);
     callback select-item(int);
     pure callback portion(SelectedItem, string) -> PortionInfo;
+    // −/+ de una cantidad escrita (unidad, cantidad, ±1): pasos redondos.
+    pure callback step(int, string, int) -> string;
     callback add-to-day(int, string, int) -> bool;
     pure callback validate-item(string, int, string, string, string, string, string) -> bool;
     callback save-item(int, string, int, string, string, string, string, string) -> int;

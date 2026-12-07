@@ -7,7 +7,7 @@
 
 use oxide_theme::fmt::parse_decimal;
 
-use crate::model::{Amount, MAX_KCAL, MAX_MACRO_G, Meal, NewFood, Unit, parse_quantity};
+use crate::model::{Amount, FoodEntry, MAX_KCAL, MAX_MACRO_G, Meal, NewFood, Unit, parse_quantity};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogItem {
@@ -61,8 +61,67 @@ impl CatalogItem {
             carbs_g: p.carbs_g,
             fat_g: p.fat_g,
             amount: Some(Amount { quantity, unit: self.unit }),
+            catalog_id: Some(self.id),
         }
     }
+}
+
+// ───────────────────────── Entradas del día ─────────────────────────
+
+/// Valores por 100 g / 100 ml / unidad de una entrada del día, para recalcularla con
+/// otra cantidad (`portion` es su cantidad actual). `None` si no tiene cantidad.
+///
+/// Si la entrada sigue cuadrando con su alimento de la lista se usan los valores de la
+/// lista, sin errores de redondeo. Si no (el alimento se editó después, o la entrada es
+/// anterior a que se guardara de dónde sale), se deducen de la propia entrada, para que
+/// cambiar la cantidad no altere lo que ya se había apuntado.
+pub fn entry_basis(e: &FoodEntry, catalog: &[CatalogItem]) -> Option<CatalogItem> {
+    let amount = e.amount?;
+    let own = Portion { kcal: e.kcal, protein_g: e.protein_g, carbs_g: e.carbs_g, fat_g: e.fat_g };
+    if let Some(c) = e.catalog_id.and_then(|id| find(catalog, id))
+        && c.unit == amount.unit
+        && same_portion(&c.portion_of(amount.quantity), &own)
+    {
+        return Some(CatalogItem { portion: amount.quantity, ..c.clone() });
+    }
+    let k = amount.unit.factor(amount.quantity);
+    if k <= 0.0 {
+        return None;
+    }
+    Some(CatalogItem {
+        id: e.catalog_id.unwrap_or(0),
+        name: e.name.clone(),
+        unit: amount.unit,
+        kcal: e.kcal as f32 / k,
+        protein_g: e.protein_g / k,
+        carbs_g: e.carbs_g / k,
+        fat_g: e.fat_g / k,
+        portion: amount.quantity,
+        builtin: false,
+        hidden: false,
+        uses: 0,
+    })
+}
+
+/// La entrada con otra cantidad: mismos nombre, comida y día; kcal y macros recalculados.
+pub fn with_quantity(e: &FoodEntry, basis: &CatalogItem, quantity: f32) -> FoodEntry {
+    let p = basis.portion_of(quantity);
+    FoodEntry {
+        kcal: p.kcal,
+        protein_g: p.protein_g,
+        carbs_g: p.carbs_g,
+        fat_g: p.fat_g,
+        amount: Some(Amount { quantity, unit: basis.unit }),
+        ..e.clone()
+    }
+}
+
+fn same_portion(a: &Portion, b: &Portion) -> bool {
+    let close = |x: f32, y: f32| (x - y).abs() < 0.05;
+    a.kcal == b.kcal
+        && close(a.protein_g, b.protein_g)
+        && close(a.carbs_g, b.carbs_g)
+        && close(a.fat_g, b.fat_g)
 }
 
 /// Alimento nuevo (o editado) validado desde el formulario.
@@ -482,6 +541,54 @@ mod tests {
         let f = huevo.to_food(3.0, Meal::Breakfast);
         assert_eq!(f.amount, Some(Amount { quantity: 3.0, unit: Unit::Piece }));
         assert_eq!(f.name, "Huevo");
+    }
+
+    fn logged(c: &CatalogItem, quantity: f32) -> FoodEntry {
+        let f = c.to_food(quantity, Meal::Lunch);
+        FoodEntry {
+            id: 7,
+            date: chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap(),
+            meal: f.meal,
+            name: f.name,
+            kcal: f.kcal,
+            protein_g: f.protein_g,
+            carbs_g: f.carbs_g,
+            fat_g: f.fat_g,
+            amount: f.amount,
+            catalog_id: f.catalog_id,
+        }
+    }
+
+    #[test]
+    fn changing_quantity_uses_list_values_without_drift() {
+        let pollo = CatalogItem { kcal: 155.0, protein_g: 23.3, fat_g: 6.6, ..item(5, "Pollo", 0) };
+        let catalog = [pollo.clone()];
+        let mut e = logged(&pollo, 100.0);
+        assert_eq!(e.catalog_id, Some(5));
+        // Ida y vuelta: 100 g → 50 g (77,5 → 78 kcal) → 100 g sin arrastrar el redondeo.
+        for q in [50.0, 100.0, 33.0, 100.0] {
+            let basis = entry_basis(&e, &catalog).unwrap();
+            e = with_quantity(&e, &basis, q);
+        }
+        assert_eq!((e.kcal, e.protein_g, e.fat_g), (155, 23.3, 6.6));
+        assert_eq!(e.amount, Some(Amount { quantity: 100.0, unit: Unit::Gram }));
+        assert_eq!((e.id, e.meal, e.name.as_str()), (7, Meal::Lunch, "Pollo"));
+    }
+
+    #[test]
+    fn changing_quantity_keeps_own_values_if_list_changed() {
+        let pollo = CatalogItem { kcal: 150.0, protein_g: 20.0, ..item(5, "Pollo", 0) };
+        let e = logged(&pollo, 200.0);
+        // El alimento de la lista se editó después: manda lo que se apuntó.
+        let edited = [CatalogItem { kcal: 300.0, ..pollo.clone() }];
+        let basis = entry_basis(&e, &edited).unwrap();
+        let half = with_quantity(&e, &basis, 100.0);
+        assert_eq!((half.kcal, half.protein_g), (150, 20.0));
+        // Sin alimento en la lista (entrada antigua), igual.
+        let old = FoodEntry { catalog_id: None, ..e.clone() };
+        assert_eq!(with_quantity(&old, &entry_basis(&old, &[]).unwrap(), 100.0).kcal, 150);
+        // Sin cantidad no se puede recalcular.
+        assert_eq!(entry_basis(&FoodEntry { amount: None, ..e }, &[]), None);
     }
 
     #[test]

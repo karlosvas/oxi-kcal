@@ -1,6 +1,9 @@
-// Pantalla Hoy (Bento): héroe con anillo, tres macros cuadradas y lista del día.
+// Pantalla Hoy (Bento): héroe con anillo, tres macros cuadradas, reparto por comida y
+// lista del día.
 
-import { Theme, Card, Ring, Bar, Chip, Label, Mono, DotCounter, Sans, GhostButton, FadeIn } from "@oxide-theme";
+import {
+    Theme, Card, Ring, Bar, Chip, Label, Mono, DotCounter, Sans, GhostButton, FadeIn, Segmented,
+} from "@oxide-theme";
 
 export struct MacroInfo {
     label: string,
@@ -13,8 +16,136 @@ export struct FoodRow {
     id: int,
     name: string,
     meal: string,
+    // Índice de la comida (0 desayuno · 1 comida · 2 cena · 3 snack).
+    meal-index: int,
     kcal: string,
     detail: string,
+    // Tiene cantidad: se puede cambiar y se recalculan kcal y macros.
+    editable: bool,
+}
+
+// Una comida del día: lo que suma y qué parte de las kcal del día es.
+// `top-*`: la comida con más kcal / proteína / hidratos / grasa del día.
+export struct MealRow {
+    label: string,
+    kcal: string,
+    protein: string,
+    carbs: string,
+    fat: string,
+    share: float,
+    percent: string,
+    top-kcal: bool,
+    top-protein: bool,
+    top-carbs: bool,
+    top-fat: bool,
+    description: string,
+}
+
+// Celda numérica de la tabla por comida: la mayor de su columna va en acento.
+component MealCell inherits Mono {
+    in property <bool> top;
+    width: 40px;
+    font-size: 13px;
+    color: root.top ? Theme.accent : Theme.ink;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+// Reparto del día por comida: kcal y macros de cada una, en columnas para compararlas.
+component MealsCard inherits Card {
+    in property <[MealRow]> meals;
+    radius: Theme.radius-list;
+    accessible-role: groupbox;
+    accessible-label: "Reparto por comida";
+
+    VerticalLayout {
+        padding-left: Theme.pad-list;
+        padding-right: Theme.pad-list;
+        padding-top: 18px;
+        padding-bottom: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            padding-bottom: 4px;
+            Label {
+                horizontal-stretch: 1;
+                text: "POR COMIDA";
+                vertical-alignment: center;
+            }
+            for h in ["KCAL", "PROT", "CARB", "GRASA"]: Label {
+                width: h == "KCAL" ? 48px : 40px;
+                text: h;
+                font-size: 9px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        for m[i] in root.meals: Rectangle {
+            accessible-role: AccessibleRole.text;
+            accessible-label: m.description;
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 7px;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 6px;
+                            Label {
+                                text: m.label;
+                                font-size: 11px;
+                                color: Theme.ink;
+                                accessible-role: none;
+                            }
+                            Label {
+                                text: m.percent;
+                                font-size: 10px;
+                                letter-spacing: 0;
+                                accessible-role: none;
+                            }
+                        }
+                        Bar {
+                            progress: m.share;
+                            delay: 200ms + i * 90ms;
+                            accessible-role: none;
+                        }
+                    }
+                    MealCell {
+                        width: 48px;
+                        font-size: 14px;
+                        text: m.kcal;
+                        top: m.top-kcal;
+                        accessible-role: none;
+                    }
+                    MealCell {
+                        text: m.protein;
+                        top: m.top-protein;
+                        accessible-role: none;
+                    }
+                    MealCell {
+                        text: m.carbs;
+                        top: m.top-carbs;
+                        accessible-role: none;
+                    }
+                    MealCell {
+                        text: m.fat;
+                        top: m.top-fat;
+                        accessible-role: none;
+                    }
+                }
+                if i < root.meals.length - 1: Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+            }
+        }
+    }
 }
 
 component MacroCard inherits Card {
@@ -59,6 +190,9 @@ component FoodItem inherits FadeIn {
     in property <bool> expanded;
     callback toggle();
     callback delete();
+    // Mover a otra comida (índice) y cambiar la cantidad.
+    callback move-to(int);
+    callback edit();
 
     background: touch.pressed ? Theme.chip : transparent;
     animate background { duration: 140ms; }
@@ -101,29 +235,49 @@ component FoodItem inherits FadeIn {
             }
         }
 
-        // Detalle desplegable: la altura se anima y el contenido se recorta.
+        // Detalle desplegable: macros, comida (tocar otra la mueve) y acciones.
+        // La altura se anima y el contenido se recorta; plegado no recibe toques.
         Rectangle {
             height: root.expanded ? details.preferred-height : 0px;
+            visible: self.height > 0.5px;
             clip: true;
             animate height { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-            details := HorizontalLayout {
+            details := VerticalLayout {
                 y: 0;
                 height: self.preferred-height;
                 padding-bottom: 14px;
-                spacing: 8px;
+                spacing: 10px;
                 Label {
-                    horizontal-stretch: 1;
                     text: root.item.detail;
                     font-size: 10px;
                     letter-spacing: 0;
                     overflow: elide;
                 }
-                GhostButton {
-                    text: "BORRAR";
-                    text-color: Theme.accent;
-                    enabled: root.expanded;
-                    clicked => {
-                        root.delete();
+                Segmented {
+                    label: "Comida de " + root.item.name;
+                    options: ["DESAYUNO", "COMIDA", "CENA", "SNACK"];
+                    current: root.item.meal-index;
+                    changed(i) => {
+                        root.move-to(i);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if root.item.editable: GhostButton {
+                        text: "CANTIDAD";
+                        enabled: root.expanded;
+                        clicked => {
+                            root.edit();
+                        }
+                    }
+                    GhostButton {
+                        text: "BORRAR";
+                        text-color: Theme.accent;
+                        enabled: root.expanded;
+                        clicked => {
+                            root.delete();
+                        }
                     }
                 }
             }
@@ -145,9 +299,12 @@ export component HoyPage inherits Flickable {
     in property <int> ring-percent;
     in property <string> ring-description;
     in property <[MacroInfo]> macros;
+    in property <[MealRow]> meals;
     in property <[FoodRow]> foods;
     in-out property <int> selected: -1;
     callback delete-food(int);
+    callback move-food(int, int);
+    callback edit-food(int);
     callback edit-goals();
 
     // Dos columnas: en vertical, una debajo de otra; en horizontal (`wide`), lado a lado.
@@ -241,6 +398,12 @@ export component HoyPage inherits Flickable {
                 height: root.macro-size;
             }
         }
+
+        // 3. Reparto por comida (si hay algo apuntado).
+        if root.meals.length > 0: MealsCard {
+            meals: root.meals;
+            enter-delay: 220ms;
+        }
     }
 
     // Lista del día: debajo del resumen o a su derecha.
@@ -251,7 +414,7 @@ export component HoyPage inherits Flickable {
         height: self.preferred-height;
         alignment: start;
 
-        // 3. Lista del día.
+        // 4. Lista del día.
         Card {
             radius: Theme.radius-list;
             enter-delay: 260ms;
@@ -290,6 +453,14 @@ export component HoyPage inherits Flickable {
                         delete => {
                             root.selected = -1;
                             root.delete-food(food.id);
+                        }
+                        move-to(meal) => {
+                            if meal != food.meal-index {
+                                root.move-food(food.id, meal);
+                            }
+                        }
+                        edit => {
+                            root.edit-food(food.id);
                         }
                     }
                 }

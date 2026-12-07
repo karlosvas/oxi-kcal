@@ -129,6 +129,20 @@ pub fn parse_quantity(s: &str) -> Option<f32> {
     parse_decimal(s).filter(|v| *v > 0.0 && *v <= MAX_QUANTITY).map(|v| v as f32)
 }
 
+/// Paso de los botones −/+ de cantidad: redondo según la cantidad y la unidad
+/// (½ ud por debajo de una unidad; 5, 10, 25 o 50 g/ml según lo grande que sea).
+pub fn step_quantity(quantity: f32, unit: Unit, direction: i32) -> f32 {
+    let step = match unit {
+        Unit::Piece if quantity < 1.0 || (quantity <= 1.0 && direction < 0) => 0.5,
+        Unit::Piece => 1.0,
+        _ if quantity < 20.0 => 5.0,
+        _ if quantity < 100.0 => 10.0,
+        _ if quantity < 400.0 => 25.0,
+        _ => 50.0,
+    };
+    (((quantity / step).round() + direction as f32) * step).clamp(step, MAX_QUANTITY as f32)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FoodEntry {
     pub id: i64,
@@ -140,6 +154,8 @@ pub struct FoodEntry {
     pub carbs_g: f32,
     pub fat_g: f32,
     pub amount: Option<Amount>,
+    /// Alimento de la lista del que sale, para recalcularla al cambiar la cantidad.
+    pub catalog_id: Option<i64>,
 }
 
 /// Entrada lista para guardarse en el día.
@@ -152,6 +168,7 @@ pub struct NewFood {
     pub carbs_g: f32,
     pub fat_g: f32,
     pub amount: Option<Amount>,
+    pub catalog_id: Option<i64>,
 }
 
 pub const MAX_KCAL: f64 = 20_000.0;
@@ -224,12 +241,25 @@ pub struct DayTotals {
 
 impl DayTotals {
     pub fn of(entries: &[FoodEntry]) -> DayTotals {
-        entries.iter().fold(DayTotals::default(), |t, e| DayTotals {
+        DayTotals::of_iter(entries.iter())
+    }
+
+    fn of_iter<'a>(entries: impl Iterator<Item = &'a FoodEntry>) -> DayTotals {
+        entries.fold(DayTotals::default(), |t, e| DayTotals {
             kcal: t.kcal + e.kcal,
             protein_g: t.protein_g + e.protein_g,
             carbs_g: t.carbs_g + e.carbs_g,
             fat_g: t.fat_g + e.fat_g,
         })
+    }
+
+    /// Suma de cada comida con algún registro, en el orden de `Meal::ALL`.
+    pub fn by_meal(entries: &[FoodEntry]) -> Vec<(Meal, DayTotals)> {
+        Meal::ALL
+            .into_iter()
+            .filter(|m| entries.iter().any(|e| e.meal == *m))
+            .map(|m| (m, DayTotals::of_iter(entries.iter().filter(|e| e.meal == m))))
+            .collect()
     }
 }
 
@@ -303,12 +333,58 @@ mod tests {
             carbs_g: c,
             fat_g: f,
             amount: None,
+            catalog_id: None,
         };
         let t = DayTotals::of(&[e(320, 10.0, 30.0, 18.0), e(110, 6.0, 9.0, 5.5)]);
         assert_eq!(t.kcal, 430);
         assert_eq!(t.protein_g, 16.0);
         assert_eq!(t.fat_g, 23.5);
         assert_eq!(DayTotals::of(&[]), DayTotals::default());
+    }
+
+    #[test]
+    fn totals_by_meal_skip_empty_meals() {
+        let d = NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+        let e = |meal, kcal, p| FoodEntry {
+            id: 0,
+            date: d,
+            meal,
+            name: "x".into(),
+            kcal,
+            protein_g: p,
+            carbs_g: 0.0,
+            fat_g: 0.0,
+            amount: None,
+            catalog_id: None,
+        };
+        let foods = [
+            e(Meal::Snack, 100, 5.0),
+            e(Meal::Breakfast, 300, 20.0),
+            e(Meal::Breakfast, 200, 10.0),
+            e(Meal::Dinner, 600, 40.0),
+        ];
+        let by = DayTotals::by_meal(&foods);
+        let meals: Vec<_> = by.iter().map(|(m, t)| (*m, t.kcal, t.protein_g)).collect();
+        assert_eq!(
+            meals,
+            [(Meal::Breakfast, 500, 30.0), (Meal::Dinner, 600, 40.0), (Meal::Snack, 100, 5.0)]
+        );
+        assert!(DayTotals::by_meal(&[]).is_empty());
+    }
+
+    #[test]
+    fn steps_are_round() {
+        assert_eq!(step_quantity(200.0, Unit::Milliliter, 1), 225.0);
+        assert_eq!(step_quantity(200.0, Unit::Milliliter, -1), 175.0);
+        assert_eq!(step_quantity(80.0, Unit::Gram, 1), 90.0);
+        assert_eq!(step_quantity(15.0, Unit::Gram, -1), 10.0);
+        assert_eq!(step_quantity(5.0, Unit::Gram, -1), 5.0);
+        assert_eq!(step_quantity(4.0, Unit::Piece, 1), 5.0);
+        assert_eq!(step_quantity(1.0, Unit::Piece, -1), 0.5);
+        assert_eq!(step_quantity(0.5, Unit::Piece, -1), 0.5);
+        assert_eq!(step_quantity(0.5, Unit::Piece, 1), 1.0);
+        assert_eq!(step_quantity(450.0, Unit::Gram, 1), 500.0);
+        assert_eq!(step_quantity(10_000.0, Unit::Gram, 1), 10_000.0);
     }
 
     #[test]

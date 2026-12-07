@@ -11,7 +11,7 @@ use crate::catalog::{
     self, CatalogItem, NewCatalogItem, Portion, Recipe, RecipeItem, clean_name, find, recipe_total,
     sort_for_list,
 };
-use crate::model::{Amount, Meal, Unit, parse_quantity, quantity_text};
+use crate::model::{Amount, Meal, Unit, parse_quantity, quantity_text, step_quantity};
 use crate::ui::*;
 
 /// Vuelve a leer lista y recetas de la base de datos.
@@ -48,7 +48,7 @@ fn catalog_row(it: &CatalogItem) -> CatalogRow {
     }
 }
 
-fn selected_item(it: &CatalogItem) -> SelectedItem {
+pub(crate) fn selected_item(it: &CatalogItem) -> SelectedItem {
     let edit = |v: f32| if v == 0.0 { String::new() } else { num(v) };
     SelectedItem {
         id: id32(it.id),
@@ -218,6 +218,13 @@ pub(crate) fn bind(ui: &AppWindow, state: &Rc<RefCell<State>>) {
 
     pantry.on_portion(|sel, quantity| portion_info(&sel, &quantity));
 
+    pantry.on_step(|unit, quantity, direction| {
+        match (Unit::from_index(unit), parse_quantity(&quantity)) {
+            (Some(unit), Some(q)) => num(step_quantity(q, unit, direction)).into(),
+            _ => quantity,
+        }
+    });
+
     pantry.on_add_to_day(with_state!(|ui, st, id, quantity, meal| {
         let (Some(q), Some(meal)) = (parse_quantity(&quantity), Meal::from_index(meal)) else {
             return false;
@@ -231,7 +238,7 @@ pub(crate) fn bind(ui: &AppWindow, state: &Rc<RefCell<State>>) {
             log::error!("no se pudo añadir el alimento: {e}");
             return false;
         }
-        st.last_deleted = None;
+        st.undo = None;
         ui.set_toast_shown(false);
         reload(st);
         refresh_today(&ui, st);
@@ -300,7 +307,7 @@ pub(crate) fn bind(ui: &AppWindow, state: &Rc<RefCell<State>>) {
             log::error!("no se pudo añadir la receta: {e}");
             return false;
         }
-        st.last_deleted = None;
+        st.undo = None;
         ui.set_toast_shown(false);
         reload(st);
         refresh_today(&ui, st);
